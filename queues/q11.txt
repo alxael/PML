@@ -1,0 +1,4 @@
+# step 11: self-training with class-balanced pseudo-labels (from 6-model AdaBN ensemble) on test + val audio
+--name p_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy
+--name p_R_s1 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy --seed 1
+--name s_R_spknorm --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --spknorm 32 --holdout 17,25,9,7,30,26 --group_file groups_spk32

@@ -1,0 +1,4 @@
+# step 13: FINAL students: train+val (all labels) + round-2 class-balanced test pseudo-labels, recipe R + SpecAugment
+--name f_RS_s0 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 0
+--name f_RS_s1 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 1
+--name f_RS_s2 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 2
