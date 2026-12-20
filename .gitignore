@@ -5,3 +5,28 @@ data
 results
 .DS_Store
 .venv
+
+# Python environments and installed dependencies
+venv/
+env/
+.env
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# Tool caches
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors / OS
+.vscode/
+Thumbs.db
+
+# Logs
+*.log
+nohup.out
