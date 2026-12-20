@@ -1,0 +1,6 @@
+# step 08: speaker-shift proxy = hold out the 6 most test-like pseudo-speaker groups (8,2,22,21,5,0)
+--name h_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_vtlp --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.15 --holdout 8,2,22,21,5,0
+--name h_roll40 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_cutmix --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --cutmix 0.5 --holdout 8,2,22,21,5,0

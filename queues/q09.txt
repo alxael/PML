@@ -1,0 +1,5 @@
+# step 09: speaker-invariance augmentation (band-limited VTLP) + architecture diversity; recipe R, official val
+--name e09_R_vtlp15 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.15
+--name e09_R_vtlp25 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.25
+--name e09_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
+--name e09_R_mel128 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --n_mels 128

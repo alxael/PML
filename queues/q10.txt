@@ -1,0 +1,6 @@
+# step 10: unseen-speaker proxy = hold out 6 SSL speaker clusters (17,25,9,7,30,26; F0 101-229 Hz, ~2100 train clips)
+--name s_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_roll40 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_vtlp25 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.25 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_spec --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --holdout 17,25,9,7,30,26 --group_file groups_spk32
