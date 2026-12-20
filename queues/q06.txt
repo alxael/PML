@@ -1,0 +1,6 @@
+# step 06: seed noise of the roll config + combos + longer training
+--name e06_roll_s1 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --seed 1
+--name e06_roll_s2 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --seed 2
+--name e06_roll_mix --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4
+--name e06_roll_mix_80 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4
+--name e06_roll_ema --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --ema 0.999
