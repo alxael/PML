@@ -37,6 +37,17 @@ The two differ on ~12% of test clips, so the public LB (~900 clips) should clear
 is right; if v1 scores higher on the public LB, the self-training assumption (each voice band ~50% mask
 on test) is wrong for this test set.
 
+## Public leaderboard results (submitted 2026-12-21 at the user's request)
+| File | Public LB | Validation |
+|---|---|---|
+| `sub_v2_final7_adabn.csv` | **0.74666** | n/a |
+| `sub_v1_ens6_adabn.csv` | 0.70111 | 0.907 |
+
+- Self-training is confirmed as the right direction (+4.6 pp on the public LB).
+- Both are far below validation: the test set is dominated by unseen speakers, as predicted in steps 07–09.
+  The public score of v1 (0.70) matches the ~0.72 measured on the 83 unseen-speaker validation clips.
+- The LB top at submission time was 0.911, so much better speaker generalisation is possible.
+
 ## Reproduce
 ```bash
 source .venv/bin/activate

@@ -1,0 +1,3 @@
+# step 15 finals: wide VGG, train+val + round-3 pseudo-labels (pl3_test80), SpecAugment
+--name w_RS_s20 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 20
+--name w_RS_s21 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 21
