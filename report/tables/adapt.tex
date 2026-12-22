@@ -1,0 +1,17 @@
+VGG + roll + mixup (80 ep) & plain & 0.893 & 0.912 & 0.883 & 0.897 & 0.908 & 0.723 \\
+VGG + roll + mixup (80 ep) & AdaBN & 0.896 & 0.909 & 0.892 & 0.901 & 0.909 & 0.747 \\
+recipe R & plain & 0.880 & 0.885 & 0.888 & 0.887 & 0.897 & 0.687 \\
+recipe R & AdaBN & 0.885 & 0.892 & 0.890 & 0.891 & 0.903 & 0.687 \\
+R + SpecAugment & plain & 0.881 & 0.908 & 0.862 & 0.884 & 0.901 & 0.663 \\
+R + SpecAugment & AdaBN & 0.885 & 0.895 & 0.886 & 0.891 & 0.907 & 0.639 \\
+R + self-training (round 1) & plain & 0.889 & 0.923 & 0.862 & 0.891 & 0.906 & 0.699 \\
+R + self-training (round 1) & AdaBN & 0.903 & 0.917 & 0.898 & 0.907 & 0.921 & 0.699 \\
+R + self-training, seed 1 & plain & 0.896 & 0.911 & 0.890 & 0.900 & 0.912 & 0.723 \\
+R + self-training, seed 1 & AdaBN & 0.896 & 0.912 & 0.888 & 0.900 & 0.913 & 0.711 \\
+wide VGG + self-training & plain & 0.893 & 0.918 & 0.875 & 0.896 & 0.911 & 0.699 \\
+wide VGG + self-training & AdaBN & 0.898 & 0.908 & 0.898 & 0.903 & 0.916 & 0.699 \\
+\midrule
+Ensemble of 6 supervised models & plain & 0.903 & 0.903 & 0.915 & 0.909 & 0.917 & 0.747 \\
+Ensemble of 6 supervised models & AdaBN & 0.907 & 0.921 & 0.902 & 0.911 & 0.921 & 0.747 \\
+Ensemble of 2 self-trained models & plain & 0.907 & 0.926 & 0.896 & 0.910 & 0.921 & 0.747 \\
+Ensemble of 2 self-trained models & AdaBN & 0.904 & 0.912 & 0.905 & 0.909 & 0.920 & 0.723 \\
