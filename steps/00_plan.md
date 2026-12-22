@@ -69,3 +69,5 @@ below ~1.5 pp are noise and must be confirmed with several seeds.
 | 11 | [11_self_training.md](11_self_training.md) | class-balanced pseudo-labels on test, student models | 0.903 single |
 | 12 | [12_final_checks.md](12_final_checks.md) | speaker-norm ✗, SpecAug on val, round-2 pseudo-labels | – |
 | 13 | [13_final_submission.md](13_final_submission.md) | final recipe, ensembles, CSVs, recommendation | – |
+| 14 | [14_lb_feedback_option_b.md](14_lb_feedback_option_b.md) | LB feedback, STFT ✗, wide VGG, round 3 | LB 0.75666 |
+| 15 | [15_report_experiments.md](15_report_experiments.md) | classical grid + lr/batch/ls/dropout sweep for the report | SVM 0.805 |
