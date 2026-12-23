@@ -2,7 +2,7 @@
 
 ## Method
 1. Teacher = 6-model AdaBN ensemble of step 10 (`sub_v1`).
-2. `src/make_pseudo.py`: within each F0 band, keep the 60% most confident clips, **half labelled mask and
+2. `src/data.py pseudo`: within each F0 band, keep the 60% most confident clips, **half labelled mask and
    half no-mask** (train is ~50/50 in every band; this counteracts the teacher's low-pitch → "mask" bias).
    Applied to the test audio (1794/3000 kept) and the validation audio (594/1000 kept — validation labels
    are *not* used; this simulates exactly what happens to the test set, so validation accuracy remains a

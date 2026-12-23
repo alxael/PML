@@ -4,7 +4,7 @@ Hand-crafted voice clusters (step 08) could not isolate speakers. So I trained a
 **from scratch on the competition audio only** (train+val+test waveforms, labels never used) — this is
 self-supervised learning on our own data, not a pretrained model.
 
-## Method (`src/spk_ssl.py`)
+## Method (`src/data.py speakers`)
 - SimCLR-style contrastive learning: two random 0.5-s crops (+ random ±0.75 dB gain) of the same 1-s clip
   are positives, all other clips in the batch (256) are negatives; NT-Xent, τ = 0.1, 60 epochs (~5 min).
 - Input: log-mel 48 bands **restricted to 60–2000 Hz** (where the EDA found no mask effect) with per-clip
@@ -28,7 +28,7 @@ With K=32 the split structure becomes visible:
   (each speaker was recorded with and without mask in separate sessions) — the embedding is not purely
   speaker identity, but close enough to be useful.
 
-## Unseen-speaker accuracy (`src/unseen.py`)
+## Unseen-speaker accuracy (`src/evaluate.py score --adabn --sort unseen`)
 The validation set contains **83 clips that fall into the test-only clusters** — a small but genuine
 unseen-speaker evaluation set (P(mask) = 0.55).
 

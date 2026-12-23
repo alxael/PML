@@ -1,6 +1,0 @@
-# step 07: recipe R = VGG + roll + mixup 0.4 + wd 0.05, 80 epochs cosine; variations
---name e07_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
---name e07_R_cutmix --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --cutmix 0.5
---name e07_R_mel128 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --n_mels 128
---name e07_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
---name e07_R_120 --model vgg --epochs 120 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05

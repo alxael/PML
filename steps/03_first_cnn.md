@@ -1,8 +1,7 @@
 # 03 — First CNN: tiny log-mel CNN, no augmentation
 
 ## Infrastructure built for this step
-- `src/data.py` — int16 waveform caches per split (metadata order).
-- `src/features.py` — GPU front-end (`torchaudio` mel / linear STFT, log10 power, **global** per-frequency
+- `src/data.py` — int16 waveform caches per split (metadata order), GPU front-end (`torchaudio` mel / linear STFT, log10 power, **global** per-frequency
   mean/std computed on the training set → per-clip spectral tilt preserved), GPU augmentations
   (per-clip circular roll, SpecAugment, mixup).
 - `src/models.py` — model zoo (TinyCNN, VGG/CNN14-style, ResNet; heads `gap` or `freq`).
@@ -10,7 +9,7 @@
   OneCycle/cosine, EMA, label smoothing, TTA by circular shifts. Logs per-epoch CSV to `results/data/`,
   best/last checkpoints to `results/models/`, val/test probabilities to `results/preds/`, one summary row
   per run to `results/runs.csv`.
-- `src/runq.sh` — runs a queue file of argument lines sequentially in the background.
+- `experiments.txt` — named configurations; `src/train.py --exp <run or group>` runs them one after the other.
 - Like the old IA project: per-run CSV logs and best-on-val checkpointing. Unlike it: single GPU process
   at a time (6 GB), BCE with one logit, no torchvision.
 

@@ -32,7 +32,7 @@ lowest validation loss (well calibrated, no over-confidence) and a train/val gap
 e06_roll_ema (roll, EMA decay 0.999, 40 ep): 0.865 last / 0.860 last-5 — worse than plain (0.876 mean).
 With a cosine schedule annealed to 0 the final weights are already "averaged"; EMA just lags. Dropped.
 
-## Test-time augmentation by circular shifts (`src/evaluate.py`, 8 shifts)
+## Test-time augmentation by circular shifts (`src/evaluate.py predict --tta 8`)
 | Run | no TTA | TTA ×8 |
 |---|---|---|
 | e05_vgg_roll | 0.882 | 0.874 |

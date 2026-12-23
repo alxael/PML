@@ -15,6 +15,7 @@ fastjsonschema==2.22.3
 filelock==4.2.4
 fonttools==4.69.1
 fsspec==2026.9.0
+graphviz==0.20.3
 idna==3.22
 jinja2==3.1.6
 joblib==1.6.0
@@ -83,6 +84,7 @@ threadpoolctl==3.8.0
 torch==2.14.1+cu126
 torchaudio==2.11.0+cu126
 torchmetrics==1.9.0
+torchview==0.2.7
 tqdm==4.70.1
 traitlets==5.16.1
 triton==3.8.0

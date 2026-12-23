@@ -1,254 +1,691 @@
-"""Config-driven GPU training. Whole dataset lives on the GPU; front-end + augmentation are batched on-device.
-
-Example:
-    python src/train.py --name e03_tiny --model tiny --epochs 30
-"""
-import argparse
+import itertools
 import json
 import math
 import os
+import subprocess
+import sys
 import time
 
+import joblib
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn.functional as F
+import torch.nn as nn
+import torch.optim as optim
+
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
-from data import ROOT, load_split
-from features import Frontend, mixup, roll_batch, spec_augment, time_cutmix
-from models import build
+from data import (Frontend, build_sets, create_folders, create_parser, cutmix, get_cluster_offsets, get_device,
+                  load_all, load_features, mixup, roll, spec_augment, to_tensor)
+from models import classical_models, create_classical_model, networks
 
-RES = os.path.join(ROOT, "results")
+# usage: python src/train.py --name my_vgg --model vgg --epochs 40 --roll 16000
+#        python src/train.py --exp e07_R                           a run or a group from experiments.txt
+#        python src/train.py --exp e07_R --name e07_R_s3 --seed 3  the same run with other options
+#        python src/train.py --name hp --model vgg --sweep lr=0.001,0.003 bs=32,64
+
+# options for what to run, all of them can be given on the command line
+launcher_options = {
+    # runs or groups from the experiments file, separated by commas
+    'exp': '',
+    'exp_file': 'experiments.txt',
+    # train a model for every combination: option=value,value (or ; if the values contain commas)
+    'sweep': [],
+    # added at the end of each name
+    'suffix': '',
+    # only print the runs
+    'list': False,
+    # wait for another process to finish first
+    'wait_pid': 0,
+    # only measure the training speed
+    'bench': False,
+}
+
+# options for a model, all of them can be given on the command line
+options = {
+    # used for the names of all the files of the model
+    'name': '',
+    'seed': 0,
+    # auto, cuda, mps or cpu
+    'device': 'auto',
+
+    # train on the training and validation data
+    'trainval': False,
+    # files with labels made by other models, and how sure they have to be
+    'pseudo_test': '',
+    'pseudo_val': '',
+    'pseudo_thr': 0.9,
+    # voice groups used only for validation, and the file with the groups
+    'holdout': '',
+    'group_file': 'groups',
+
+    # tiny, vgg, resnet, crnn, wav1d, logreg, knn, svm or gbdt
+    'model': 'tiny',
+
+    # classical models
+    'features': 'ltas512+mfcc20',
+    # logreg and svm
+    'C': 1.0,
+    # svm: scale, auto, a number or a number divided by the number of features (0.3/d)
+    'gamma': 'scale',
+    # knn
+    'k': 15,
+    # gbdt
+    'tree_lr': 0.1,
+    'trees': 300,
+
+    # input of the neural networks: mel, stft or raw
+    'fe': 'mel',
+    'n_fft': 512,
+    # window length, 0 for the same value as n_fft
+    'win': 0,
+    'hop': 160,
+    'n_mels': 64,
+    # subtract the average spectrum of the voice cluster, the value is the number of clusters
+    'spknorm': 0,
+
+    # structure of the neural networks
+    'widths': '32,64,128,256',
+    'depth': '2,2,2,2',
+    # gap or freq
+    'head': 'gap',
+    'dropout': 0.3,
+
+    # training
+    'epochs': 30,
+    'bs': 64,
+    'lr': 0.001,
+    'wd': 0.0001,
+    # none, onecycle or cosine
+    'sched': 'none',
+    # how much of the training is used to increase the learning rate
+    'warmup': 0.05,
+    # moving average of the weights, 0 if it is not used
+    'ema': 0.0,
+    # label smoothing
+    'ls': 0.0,
+    # 16 bit precision
+    'amp': False,
+
+    # augmentation, 0 or empty if it is not used
+    # maximum shift in samples
+    'roll': 0,
+    # frequency masks, their width, time masks, their width
+    'specaug': '',
+    'mixup': 0.0,
+    'cutmix': 0.0,
+    'vtlp': 0.0,
+
+    # number of shifted versions averaged when making predictions
+    'tta': 1,
+}
 
 
-def get_args(argv=None):
-    p = argparse.ArgumentParser()
-    p.add_argument("--name", required=True)
-    p.add_argument("--seed", type=int, default=0)
-    # data
-    p.add_argument("--trainval", action="store_true", help="train on train+validation (no held-out eval)")
-    p.add_argument("--pseudo_test", default="", help="npy of test probabilities used as pseudo-labels")
-    p.add_argument("--pseudo_val", default="", help="npy of validation probabilities used as pseudo-labels (labels never used)")
-    p.add_argument("--pseudo_thr", type=float, default=0.9)
-    # front-end
-    p.add_argument("--fe", default="mel", choices=["mel", "stft", "raw"])
-    p.add_argument("--n_fft", type=int, default=512)
-    p.add_argument("--win", type=int, default=0)
-    p.add_argument("--hop", type=int, default=160)
-    p.add_argument("--n_mels", type=int, default=64)
-    # model
-    p.add_argument("--model", default="tiny")
-    p.add_argument("--widths", default="32,64,128,256")
-    p.add_argument("--depth", default="2,2,2,2")
-    p.add_argument("--head", default="gap", choices=["gap", "freq"])
-    p.add_argument("--dropout", type=float, default=0.3)
-    # optimisation
-    p.add_argument("--epochs", type=int, default=30)
-    p.add_argument("--bs", type=int, default=64)
-    p.add_argument("--lr", type=float, default=1e-3)
-    p.add_argument("--wd", type=float, default=1e-4)
-    p.add_argument("--sched", default="none", choices=["none", "onecycle", "cosine"])
-    p.add_argument("--warmup", type=float, default=0.05, help="fraction of steps")
-    p.add_argument("--ema", type=float, default=0.0, help="EMA decay, 0 = off")
-    p.add_argument("--ls", type=float, default=0.0, help="label smoothing")
-    # augmentation
-    p.add_argument("--roll", type=int, default=0, help="max circular shift in samples")
-    p.add_argument("--specaug", default="", help="n_freq,freq_w,n_time,time_w")
-    p.add_argument("--mixup", type=float, default=0.0)
-    p.add_argument("--cutmix", type=float, default=0.0, help="prob. of pasting a time segment from another clip")
-    p.add_argument("--vtlp", type=float, default=0.0, help="max relative frequency warp inside [100, 3500] Hz")
-    p.add_argument("--holdout", default="", help="comma list of pseudo-speaker groups held out as validation")
-    p.add_argument("--group_file", default="groups", help="results/cache/<name>.npy and <name>_val.npy")
-    p.add_argument("--spknorm", type=int, default=0, help="subtract mean log-spectrum of SSL speaker cluster (K clusters)")
-    p.add_argument("--tta", type=int, default=1, help="number of circular shifts averaged at eval")
-    p.add_argument("--amp", action="store_true", help="fp16 autocast (slower on GTX 1660 Ti)")
-    return p.parse_args(argv)
+# transform a list like 32,64,128 into numbers
+def parse_numbers(text):
+    return [int(number) for number in text.split(',')]
 
 
-AMP = False
+# with mask is the positive class
+def calculate_metrics(labels, predictions):
+    predicted = (predictions > 0.5).astype(int)
+    return {
+        'accuracy': accuracy_score(labels, predicted),
+        'precision': precision_score(labels, predicted, zero_division=0),
+        'recall': recall_score(labels, predicted, zero_division=0),
+        'f1': f1_score(labels, predicted, zero_division=0),
+    }
 
 
-def build_sets(args, with_ids=False):
-    """Training / evaluation / test int16 arrays according to --trainval, --holdout and pseudo-label options.
-    with_ids: also return the global clip index (0..11999 in train, val, test order) of every row."""
-    _, ytr, xtr = load_split("train")
-    _, yva, xva = load_split("validation")
-    _, _, xte = load_split("test")
-    itr, iva = np.arange(len(xtr)), len(xtr) + np.arange(len(xva))
-    ite = len(xtr) + len(xva) + np.arange(len(xte))
-    if args.trainval:
-        xtr, ytr, itr = np.concatenate([xtr, xva]), np.concatenate([ytr, yva]), np.concatenate([itr, iva])
-    elif args.holdout:
-        from data import CACHE
-        hg = [int(v) for v in args.holdout.split(",")]
-        gtr = np.isin(np.load(os.path.join(CACHE, f"{args.group_file}.npy")), hg)
-        gva = np.isin(np.load(os.path.join(CACHE, f"{args.group_file}_val.npy")), hg)
-        xtr, ytr, xva, yva = (np.concatenate([xtr[~gtr], xva[~gva]]), np.concatenate([ytr[~gtr], yva[~gva]]),
-                              np.concatenate([xtr[gtr], xva[gva]]), np.concatenate([ytr[gtr], yva[gva]]))
-        itr, iva = np.concatenate([itr[~gtr], iva[~gva]]), np.concatenate([itr[gtr], iva[gva]])
-        print(f"holdout groups {hg}: train {len(xtr)}, held-out eval {len(xva)}", flush=True)
-    for path, xs, ids in [(args.pseudo_test, xte, ite), (args.pseudo_val, xva, iva)]:
-        if path:
-            pr = np.load(path)
-            keep = (pr > args.pseudo_thr) | (pr < 1 - args.pseudo_thr)
-            xtr = np.concatenate([xtr, xs[keep]])
-            ytr = np.concatenate([ytr, (pr[keep] > 0.5).astype(np.int64)])
-            itr = np.concatenate([itr, ids[keep]])
-            print(f"pseudo-labels from {os.path.basename(path)}: {keep.sum()}/{len(pr)} kept, frac(1)={(pr[keep] > 0.5).mean():.3f}", flush=True)
-    if with_ids:
-        return xtr, ytr, xva, yva, xte, (itr, iva, ite)
-    return xtr, ytr, xva, yva, xte
+# save the predictions and add the model to the runs file
+def save_run(config, summary, validation_labels, validation_predictions, test_predictions):
+    name = config['name']
+    np.save(f"results/preds/{name}_last_test.npy", test_predictions)
+
+    # models trained on the validation data have no validation predictions
+    if validation_predictions is not None:
+        np.save(f"results/preds/{name}_last_val.npy", validation_predictions)
+        metrics = calculate_metrics(validation_labels, validation_predictions)
+        summary['precision'] = metrics['precision']
+        summary['recall'] = metrics['recall']
+        summary['f1'] = metrics['f1']
+
+    print('SUMMARY', json.dumps(summary), flush=True)
+
+    # save the options, so that the model can be created again
+    saved_config = config.copy()
+    del saved_config['device']
+    summary['config'] = json.dumps(saved_config)
+
+    runs_file = pd.DataFrame([summary])
+    if os.path.exists('results/runs.csv'):
+        runs_file = pd.concat([pd.read_csv('results/runs.csv'), runs_file])
+    runs_file.to_csv('results/runs.csv', index=False)
 
 
+# get the predictions of a classical model
+def predict_classical(model, features):
+    if hasattr(model, 'predict_proba'):
+        return model.predict_proba(features)[:, 1]
+    # the SVM returns the distance from the margin, positive values are with mask
+    return 1 / (1 + np.exp(-model.decision_function(features)))
+
+
+# parametrized classical model training
+def train_classical_model(config):
+    start_time = time.time()
+
+    # load features and labels
+    features = load_features(config['features'])
+    sets = build_sets(config)
+    train_indices, train_labels = sets['train']
+    validation_indices, validation_labels = sets['validation']
+    test_indices, _ = sets['test']
+
+    # train and save the model
+    model = create_classical_model(config['model'], features.shape[1], config['C'], config['gamma'], config['k'],
+                                   config['tree_lr'], config['trees'], config['seed'])
+    model.fit(features[train_indices], train_labels)
+    joblib.dump(model, f"results/models/{config['name']}_last.joblib")
+
+    # calculate metrics
+    summary = {
+        'name': config['name'],
+        'last_train_acc': model.score(features[train_indices], train_labels)
+    }
+    validation_predictions = None
+    if not config['trainval']:
+        validation_predictions = predict_classical(model, features[validation_indices])
+        summary['last_val'] = accuracy_score(validation_labels, validation_predictions > 0.5)
+    test_predictions = predict_classical(model, features[test_indices])
+    summary['time_s'] = round(time.time() - start_time)
+
+    save_run(config, summary, validation_labels, validation_predictions, test_predictions)
+
+
+# load the clips of each set on the device
+# returns the waveforms, the labels and the offsets for each set, and the front-end
+def load_data(config, device):
+    sets = build_sets(config)
+    _, _, all_waveforms = load_all()
+
+    frontend = Frontend(config['fe'], config['n_fft'], config['win'], config['hop'], config['n_mels']).to(device)
+
+    cluster_offsets = None
+    if config['spknorm'] > 0:
+        cluster_offsets = get_cluster_offsets(frontend, to_tensor(all_waveforms, device), config['spknorm'], device)
+
+    waveforms = {}
+    labels = {}
+    offsets = {}
+    for split in sets:
+        split_indices, split_labels = sets[split]
+        waveforms[split] = to_tensor(all_waveforms[split_indices], device)
+        labels[split] = torch.from_numpy(split_labels).to(device)
+        offsets[split] = None
+        if cluster_offsets is not None:
+            offsets[split] = cluster_offsets[torch.from_numpy(split_indices).to(device)]
+
+    # the normalization uses only the training data
+    frontend.fit(waveforms['train'], offsets['train'])
+    return waveforms, labels, offsets, frontend
+
+
+# create a neural network with the structure from the options
+def create_network(config, frontend, waveforms):
+    if config['model'] not in networks:
+        raise ValueError(f"Invalid model name: {config['model']}")
+
+    # the number of frequencies depends on the front-end
+    n_freq = frontend.transform(waveforms[:2]).shape[2]
+    return networks[config['model']](
+        n_freq=n_freq,
+        widths=parse_numbers(config['widths']),
+        depth=parse_numbers(config['depth']),
+        head=config['head'],
+        dropout=config['dropout']
+    )
+
+
+# get the outputs of a neural network, averaged over several shifted versions of the clips
 @torch.no_grad()
-def cluster_offsets(fe, wav_all, K, dev):
-    """Mean time-averaged log-spectrum per SSL speaker cluster, for every one of the 12000 clips -> [12000, F]."""
-    from data import CACHE
-    lab = torch.from_numpy(np.load(os.path.join(CACHE, f"spk_clusters_{K}.npy"))).to(dev)
-    clip = torch.cat([fe.raw(wav_all[i : i + 500]).mean(3)[:, 0] for i in range(0, len(wav_all), 500)])
-    cm = torch.zeros(K, clip.shape[1], device=dev).index_add_(0, lab, clip)
-    cm /= torch.bincount(lab, minlength=K).clamp_min(1)[:, None].float()
-    return cm[lab]
-
-
-@torch.no_grad()
-def predict(model, fe, wav, tta=1, bs=500, off=None):
+def predict(model, frontend, waveforms, offsets=None, tta=1, batch_size=500, amp=False):
     model.eval()
-    N = wav.shape[1]
-    shifts = [int(round(k * N / tta)) for k in range(tta)]
-    out = torch.zeros(len(wav), device=wav.device)
-    for s in shifts:
-        for i in range(0, len(wav), bs):
-            x = wav[i : i + bs]
-            if s:
-                x = torch.roll(x, s, dims=1)
-            o = None if off is None else off[i : i + bs]
-            with torch.autocast("cuda", dtype=torch.float16, enabled=AMP):
-                out[i : i + bs] += model(fe(x, off=o)).float()
-    return out / len(shifts)
+
+    outputs = torch.zeros(len(waveforms), device=waveforms.device)
+    for version in range(tta):
+        shift = int(round(version * waveforms.shape[1] / tta))
+        for start in range(0, len(waveforms), batch_size):
+            batch = waveforms[start:start + batch_size]
+            batch_offsets = None if offsets is None else offsets[start:start + batch_size]
+            if shift > 0:
+                batch = torch.roll(batch, shift, dims=1)
+
+            with torch.autocast(waveforms.device.type, dtype=torch.float16, enabled=amp):
+                outputs[start:start + batch_size] += model(frontend(batch, offsets=batch_offsets)).float()
+
+    # average the results
+    return outputs / tta
 
 
-def evaluate(model, fe, wav, y, tta=1, off=None):
-    logit = predict(model, fe, wav, tta, off=off)
-    loss = F.binary_cross_entropy_with_logits(logit, y.float()).item()
-    acc = ((logit > 0).long() == y).float().mean().item()
-    return loss, acc, torch.sigmoid(logit).cpu().numpy()
+# calculate the loss, the accuracy and the predictions on the validation data
+def validate_model(model, frontend, waveforms, labels, offsets, config):
+    outputs = predict(model, frontend, waveforms, offsets, config['tta'], amp=config['amp'])
+    loss = nn.functional.binary_cross_entropy_with_logits(outputs, labels.float()).item()
+    accuracy = ((outputs > 0).long() == labels).float().mean().item()
+    return loss, accuracy, torch.sigmoid(outputs).cpu().numpy()
 
 
-def main(args):
-    global AMP
-    AMP = args.amp
-    torch.manual_seed(args.seed)
-    np.random.seed(args.seed)
+# initialize optimizer with given parameters
+def create_optimizer(model, learning_rate, weight_decay):
+    # weight decay is used only for weights, not for biases and batch normalization
+    weights = []
+    others = []
+    for parameter in model.parameters():
+        if parameter.ndim > 1:
+            weights.append(parameter)
+        else:
+            others.append(parameter)
+
+    return optim.AdamW([
+        {'params': weights, 'weight_decay': weight_decay},
+        {'params': others, 'weight_decay': 0.0}
+    ], lr=learning_rate)
+
+
+# initialize scheduler, the learning rate is changed after each batch
+def create_scheduler(optimizer, scheduler_type, learning_rate, warmup, total_steps):
+    if scheduler_type == 'none':
+        return None
+
+    if scheduler_type == 'onecycle':
+        return optim.lr_scheduler.OneCycleLR(optimizer, max_lr=learning_rate, total_steps=total_steps, pct_start=max(warmup, 0.01))
+
+    if scheduler_type == 'cosine':
+        warmup_steps = max(1, int(warmup * total_steps))
+
+        # increase to the maximum, then decrease to 0 along a cosine
+        def get_factor(step):
+            if step < warmup_steps:
+                return (step + 1) / warmup_steps
+            decrease_steps = max(1, total_steps - warmup_steps)
+            return 0.5 * (1 + math.cos(math.pi * (step - warmup_steps) / decrease_steps))
+
+        return optim.lr_scheduler.LambdaLR(optimizer, get_factor)
+
+    raise ValueError("Invalid scheduler name")
+
+
+# parametrized neural network training
+def train_network(config):
+    name = config['name']
+    epochs = config['epochs']
+    batch_size = config['bs']
+
+    # make the results reproducible
+    torch.manual_seed(config['seed'])
+    np.random.seed(config['seed'])
     torch.backends.cudnn.benchmark = True
-    dev = torch.device("cuda")
-    for d in ["data", "models", "preds"]:
-        os.makedirs(os.path.join(RES, d), exist_ok=True)
 
-    xtr, ytr, xva, yva, xte, (itr, iva, ite) = build_sets(args, with_ids=True)
-    to_gpu = lambda a: torch.from_numpy(a.astype(np.float32) / 32768.0).to(dev)
-    Xtr, Xva, Xte = to_gpu(xtr), to_gpu(xva), to_gpu(xte)
-    Ytr, Yva = torch.from_numpy(ytr).to(dev), torch.from_numpy(yva).to(dev)
+    # load all the data on the GPU, the batches are created there
+    device = get_device(config['device'])
+    waveforms, labels, offsets, frontend = load_data(config, device)
+    train_waveforms = waveforms['train']
+    train_labels = labels['train']
+    train_offsets = offsets['train']
+    training_data_size = len(train_waveforms)
 
-    fe = Frontend(args.fe, args.n_fft, args.win or None, args.hop, args.n_mels).to(dev)
-    Otr = Ova = Ote = None
-    if args.spknorm:
-        _, _, a0 = load_split("train")
-        _, _, a1 = load_split("validation")
-        off_all = cluster_offsets(fe, to_gpu(np.concatenate([a0, a1, xte])), args.spknorm, dev)
-        Otr, Ova, Ote = (off_all[torch.from_numpy(i).to(dev)] for i in (itr, iva, ite))
-        del a0, a1
-    fe.fit(Xtr, off=Otr)
-    n_freq = fe.raw(Xtr[:2]).shape[2]
-    widths = tuple(int(v) for v in args.widths.split(","))
-    depth = tuple(int(v) for v in args.depth.split(","))
-    model = build(args.model, n_freq, widths=widths, depth=depth, head=args.head, dropout=args.dropout).to(dev)
-    n_params = sum(p.numel() for p in model.parameters())
-    print(f"[{args.name}] params={n_params / 1e6:.2f}M input={tuple(fe(Xtr[:2]).shape)}", flush=True)
+    # initialize model and loss function
+    model = create_network(config, frontend, train_waveforms).to(device)
+    criterion = nn.BCEWithLogitsLoss()
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    print(f"Model {name} has {parameter_count / 1e6:.2f}M parameters and the input {tuple(frontend(train_waveforms[:2]).shape)}", flush=True)
 
-    decay, no_decay = [], []
-    for n_, p in model.named_parameters():
-        (no_decay if p.ndim <= 1 else decay).append(p)
-    opt = torch.optim.AdamW([{"params": decay, "weight_decay": args.wd}, {"params": no_decay, "weight_decay": 0.0}], lr=args.lr)
-    steps_per_epoch = math.ceil(len(Xtr) / args.bs)
-    total = steps_per_epoch * args.epochs
-    if args.sched == "onecycle":
-        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=total, pct_start=max(args.warmup, 0.01))
-    elif args.sched == "cosine":
-        w = max(1, int(args.warmup * total))
-        sched = torch.optim.lr_scheduler.LambdaLR(
-            opt, lambda s: (s + 1) / w if s < w else 0.5 * (1 + math.cos(math.pi * (s - w) / max(1, total - w))))
-    else:
-        sched = None
-    ema = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(args.ema), use_buffers=True) if args.ema > 0 else None
-    scaler = torch.amp.GradScaler(enabled=args.amp)
-    specaug = [int(v) for v in args.specaug.split(",")] if args.specaug else None
+    # initialize optimizer and scheduler
+    batch_count = math.ceil(training_data_size / batch_size)
+    optimizer = create_optimizer(model, config['lr'], config['wd'])
+    scheduler = create_scheduler(optimizer, config['sched'], config['lr'], config['warmup'], batch_count * epochs)
+    scaler = torch.amp.GradScaler(enabled=config['amp'])
 
-    log, best, t0 = [], {"acc": -1}, time.time()
-    for ep in range(1, args.epochs + 1):
+    # the model used for predictions, different only if the weights are averaged
+    final_model = model
+    averaged_model = None
+    if config['ema'] > 0:
+        averaged_model = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(config['ema']), use_buffers=True)
+        final_model = averaged_model.module
+
+    # the model with the best accuracy
+    best_accuracy = -1
+    best_epoch = 0
+
+    # training data results
+    results = []
+
+    start_time = time.time()
+    for epoch in range(epochs):
+        # training phase
         model.train()
-        perm = torch.randperm(len(Xtr), device=dev)
-        tl, tc, tn = 0.0, 0.0, 0
-        for b in range(steps_per_epoch):
-            idx = perm[b * args.bs : (b + 1) * args.bs]
-            if len(idx) < 2:
+        running_loss = 0.0
+        correct = 0
+        total = 0
+
+        # shuffle the training data
+        order = torch.randperm(training_data_size, device=device)
+        for batch in range(batch_count):
+            indices = order[batch * batch_size:(batch + 1) * batch_size]
+            # batch normalization needs at least 2 clips
+            if len(indices) < 2:
                 continue
-            x, y = Xtr[idx], Ytr[idx].float()
-            x = roll_batch(x, args.roll)
+
+            clips = train_waveforms[indices]
+            clip_labels = train_labels[indices].float()
+            clip_offsets = None if train_offsets is None else train_offsets[indices]
+
+            # apply augmentation and transform the clips into spectrograms
             with torch.no_grad():
-                x, yt = time_cutmix(x, y, args.cutmix)
-                s = fe(x, warp=args.vtlp, off=None if Otr is None else Otr[idx])
-                if specaug:
-                    s = spec_augment(s, *specaug)
-                s, yt = mixup(s, yt, args.mixup)
-            if args.ls > 0:
-                yt = yt * (1 - args.ls) + 0.5 * args.ls
-            with torch.autocast("cuda", dtype=torch.float16, enabled=args.amp):
-                logit = model(s)
-                loss = F.binary_cross_entropy_with_logits(logit.float(), yt)
-            opt.zero_grad(set_to_none=True)
+                clips = roll(clips, config['roll'])
+                clips, targets = cutmix(clips, clip_labels, config['cutmix'])
+                images = frontend(clips, warp=config['vtlp'], offsets=clip_offsets)
+                if config['specaug']:
+                    images = spec_augment(images, *parse_numbers(config['specaug']))
+                images, targets = mixup(images, targets, config['mixup'])
+                if config['ls'] > 0:
+                    targets = targets * (1 - config['ls']) + 0.5 * config['ls']
+
+            optimizer.zero_grad()
+            with torch.autocast(device.type, dtype=torch.float16, enabled=config['amp']):
+                outputs = model(images)
+                loss = criterion(outputs.float(), targets)
+
             scaler.scale(loss).backward()
-            scaler.step(opt)
+            scaler.step(optimizer)
             scaler.update()
-            if sched:
-                sched.step()
-            if ema is not None:
-                ema.update_parameters(model)
-            tl += loss.item() * len(idx)
-            tc += ((logit.detach() > 0).float() == y).sum().item()
-            tn += len(idx)
+            if scheduler is not None:
+                scheduler.step()
+            if averaged_model is not None:
+                averaged_model.update_parameters(model)
 
-        row = {"epoch": ep, "train_loss": tl / tn, "train_acc": tc / tn, "lr": opt.param_groups[0]["lr"]}
-        evm = ema.module if ema is not None else model
-        if not args.trainval:
-            row["val_loss"], row["val_acc"], pva = evaluate(evm, fe, Xva, Yva, args.tta, off=Ova)
-            if row["val_acc"] > best["acc"]:
-                best = {"acc": row["val_acc"], "epoch": ep}
-                torch.save(evm.state_dict(), os.path.join(RES, "models", f"{args.name}_best.pt"))
-                np.save(os.path.join(RES, "preds", f"{args.name}_best_val.npy"), pva)
-        log.append(row)
-        pd.DataFrame(log).to_csv(os.path.join(RES, "data", f"{args.name}.csv"), index=False)
-        msg = " ".join(f"{k}={v:.4f}" if isinstance(v, float) else f"{k}={v}" for k, v in row.items())
-        print(f"[{args.name}] {msg} t={time.time() - t0:.0f}s", flush=True)
+            running_loss += loss.item() * len(indices)
+            correct += ((outputs.detach() > 0).float() == clip_labels).sum().item()
+            total += len(indices)
 
-    evm = ema.module if ema is not None else model
-    torch.save(evm.state_dict(), os.path.join(RES, "models", f"{args.name}_last.pt"))
-    np.save(os.path.join(RES, "preds", f"{args.name}_last_test.npy"), torch.sigmoid(predict(evm, fe, Xte, args.tta, off=Ote)).cpu().numpy())
-    summary = {"name": args.name, "params_M": round(n_params / 1e6, 3), "time_s": round(time.time() - t0)}
-    if not args.trainval:
-        _, last_acc, pva = evaluate(evm, fe, Xva, Yva, args.tta, off=Ova)
-        np.save(os.path.join(RES, "preds", f"{args.name}_last_val.npy"), pva)
-        df = pd.DataFrame(log)
-        summary.update({
-            "best_val": best["acc"], "best_epoch": best["epoch"], "last_val": last_acc,
-            "last5_val": round(df["val_acc"].tail(5).mean(), 4), "last_train_acc": round(df["train_acc"].iloc[-1], 4),
-            "last_val_loss": round(df["val_loss"].iloc[-1], 4)})
-    summary["config"] = json.dumps(vars(args))
-    path = os.path.join(RES, "runs.csv")
-    pd.concat([pd.read_csv(path), pd.DataFrame([summary])] if os.path.exists(path) else [pd.DataFrame([summary])]).to_csv(path, index=False)
-    print("SUMMARY", json.dumps({k: v for k, v in summary.items() if k != "config"}), flush=True)
+        # add training data to results array
+        result = {
+            'epoch': epoch + 1,
+            'train_loss': running_loss / total,
+            'train_acc': correct / total,
+            'lr': optimizer.param_groups[0]['lr']
+        }
+        message = f"Training model {name} - epoch {epoch+1}/{epochs} - train_loss: {result['train_loss']:.4f} - train_acc: {result['train_acc']:.4f}"
+
+        # validation phase
+        if not config['trainval']:
+            validation_loss, validation_accuracy, validation_predictions = validate_model(
+                final_model, frontend, waveforms['validation'], labels['validation'], offsets['validation'], config)
+            result['val_loss'] = validation_loss
+            result['val_acc'] = validation_accuracy
+            message += f" - val_loss: {validation_loss:.4f} - val_acc: {validation_accuracy:.4f}"
+
+            # save the best model
+            if validation_accuracy > best_accuracy:
+                best_accuracy = validation_accuracy
+                best_epoch = epoch + 1
+                torch.save(final_model.state_dict(), f"results/models/{name}_best.pt")
+                np.save(f"results/preds/{name}_best_val.npy", validation_predictions)
+
+        print(f"{message} - {time.time() - start_time:.0f}s", flush=True)
+
+        # save training results on each pass
+        results.append(result)
+        data_file = pd.DataFrame(results)
+        data_file.to_csv(f"results/data/{name}.csv", index=False)
+
+    # save the final model
+    torch.save(final_model.state_dict(), f"results/models/{name}_last.pt")
+    test_outputs = predict(final_model, frontend, waveforms['test'], offsets['test'], config['tta'], amp=config['amp'])
+    test_predictions = torch.sigmoid(test_outputs).cpu().numpy()
+
+    summary = {
+        'name': name,
+        'params_M': round(parameter_count / 1e6, 3),
+        'time_s': round(time.time() - start_time)
+    }
+    validation_predictions = None
+    if not config['trainval']:
+        _, validation_accuracy, validation_predictions = validate_model(
+            final_model, frontend, waveforms['validation'], labels['validation'], offsets['validation'], config)
+        summary['best_val'] = best_accuracy
+        summary['best_epoch'] = best_epoch
+        summary['last_val'] = validation_accuracy
+        summary['last5_val'] = round(data_file['val_acc'].tail(5).mean(), 4)
+        summary['last_train_acc'] = round(data_file['train_acc'].iloc[-1], 4)
+        summary['last_val_loss'] = round(data_file['val_loss'].iloc[-1], 4)
+
+    save_run(config, summary, labels['validation'].cpu().numpy(), validation_predictions, test_predictions)
 
 
-if __name__ == "__main__":
-    main(get_args())
+# measure the training speed of a model with random data
+def measure_speed(config):
+    device = get_device(config['device'])
+    torch.backends.cudnn.benchmark = True
+
+    # 16 bit precision is tested only on the GPU
+    precisions = [False, True] if device.type == 'cuda' else [False]
+    # the second memory format does not work on Apple GPUs
+    memory_formats = {
+        False: torch.contiguous_format,
+    }
+    if device.type != 'mps':
+        memory_formats[True] = torch.channels_last
+
+    for amp in precisions:
+        for channels_last in memory_formats:
+            for batch_size in [64, 128]:
+                memory_format = memory_formats[channels_last]
+                model = networks[config['model']](n_freq=64).to(device).to(memory_format=memory_format)
+                criterion = nn.BCEWithLogitsLoss()
+                optimizer = optim.AdamW(model.parameters(), lr=0.001)
+                scaler = torch.amp.GradScaler(enabled=amp)
+                images = torch.randn(batch_size, 1, 64, 101, device=device).to(memory_format=memory_format)
+                labels = torch.randint(0, 2, (batch_size,), device=device).float()
+
+                # the first 5 steps are not measured
+                for step in range(25):
+                    if step == 5:
+                        if device.type == 'cuda':
+                            torch.cuda.synchronize()
+                        start_time = time.time()
+
+                    with torch.autocast(device.type, dtype=torch.float16, enabled=amp):
+                        loss = criterion(model(images).float(), labels)
+                    optimizer.zero_grad()
+                    scaler.scale(loss).backward()
+                    scaler.step(optimizer)
+                    scaler.update()
+
+                if device.type == 'cuda':
+                    torch.cuda.synchronize()
+                step_time = (time.time() - start_time) / 20
+                print(f"{config['model']} amp={amp} channels_last={channels_last} bs={batch_size}: "
+                      f"{step_time * 1000:.1f} ms/step -> {8000 / batch_size * step_time:.1f} s/epoch", flush=True)
+
+
+# read the options from a list of command line arguments
+def read_config(arguments):
+    return vars(create_parser(options).parse_args(arguments))
+
+
+# read the experiments file, each group has a list of runs and each run is a list of arguments
+def read_experiments(path):
+    groups = {}
+    group = None
+    with open(path) as file:
+        for line in file:
+            line = line.strip()
+            if line == '' or line.startswith('#'):
+                continue
+            if line.startswith('[') and line.endswith(']'):
+                group = line[1:-1]
+                groups[group] = []
+            else:
+                groups[group].append(line.split())
+    return groups
+
+
+# find the runs with the given names, if there are no names return all of them
+def select_experiments(names, path):
+    groups = read_experiments(path)
+
+    runs = {}
+    for group in groups:
+        for arguments in groups[group]:
+            runs[read_config(arguments)['name']] = arguments
+
+    if names == '':
+        return list(runs.values())
+
+    selected = []
+    for name in names.split(','):
+        if name in groups:
+            selected += groups[name]
+        elif name in runs:
+            selected.append(runs[name])
+        else:
+            raise ValueError(f"{name} is not a run or a group from {path}")
+    return selected
+
+
+# transform the sweep options into a list of (option, values)
+def parse_sweep(sweep):
+    parameters = []
+    for item in sweep:
+        option, values = item.split('=', 1)
+        separator = ';' if ';' in values else ','
+        parameters.append((option, values.split(separator)))
+    return parameters
+
+
+# create the list of models that have to be trained, each one is a list of arguments
+def create_runs(launcher, extra_arguments):
+    experiments = [[]]
+    if launcher['exp'] or launcher['list']:
+        experiments = select_experiments(launcher['exp'], launcher['exp_file'])
+
+    parameters = parse_sweep(launcher['sweep'])
+    parameter_names = [option for option, _ in parameters]
+    parameter_values = [values for _, values in parameters]
+
+    runs = []
+    names = []
+    for experiment in experiments:
+        # loop through all combinations of parameters
+        for values in itertools.product(*parameter_values):
+            arguments = experiment + extra_arguments
+            for option, value in zip(parameter_names, values):
+                arguments = arguments + [f"--{option}", value]
+            config = read_config(arguments)
+
+            # add the parameters to the name
+            name = config['name']
+            for option, value in zip(parameter_names, values):
+                name += f"_{option}{value}"
+            name = name.replace('/', '-').replace(',', '-') + launcher['suffix']
+
+            if name == '':
+                raise ValueError("The option --name is required")
+            if config['model'] not in networks and config['model'] not in classical_models:
+                raise ValueError(f"Invalid model name: {config['model']}")
+            if name in names:
+                raise ValueError(f"More runs have the name {name}, use --suffix instead of --name")
+
+            # do not replace the results of the initial experiment
+            if experiment:
+                initial_config = read_config(experiment)
+                changed = [option for option in config if config[option] != initial_config[option] and option != 'device']
+                if changed and name == initial_config['name']:
+                    raise ValueError(f"{name} has other values for {', '.join(changed)}, use --name or --suffix to keep the initial results")
+
+            names.append(name)
+            runs.append(arguments + ['--name', name])
+    return runs
+
+
+# print the name and the options of each run
+def print_runs(runs):
+    for arguments in runs:
+        name = arguments[-1]
+        arguments = arguments[:-2]
+        while '--name' in arguments:
+            index = arguments.index('--name')
+            arguments = arguments[:index] + arguments[index + 2:]
+        print(name, ' '.join(arguments))
+
+
+# train several models one after the other, each one in a separate process
+# if one of them fails, the others are still trained
+def run_all(runs):
+    failed = []
+    for arguments in runs:
+        name = arguments[-1]
+        print(f"Started {name} at {time.strftime('%H:%M:%S')}", flush=True)
+
+        # the output of each process is saved to a file
+        with open(f"results/logs/{name}.log", 'w') as log_file:
+            process = subprocess.run([sys.executable, 'src/train.py'] + arguments, stdout=log_file, stderr=subprocess.STDOUT)
+        with open(f"results/logs/{name}.log") as log_file:
+            lines = log_file.read().splitlines()
+
+        if process.returncode == 0:
+            lines = [line for line in lines if line.startswith('SUMMARY')]
+        else:
+            lines = lines[-5:]
+            failed.append(name)
+        print('\n'.join(lines), flush=True)
+
+    print(f"Finished {len(runs) - len(failed)}/{len(runs)} models at {time.strftime('%H:%M:%S')}", flush=True)
+    if failed:
+        print(f"Failed: {', '.join(failed)}")
+        sys.exit(1)
+
+
+# wait until a process is finished
+def wait_for_process(pid):
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(10)
+
+
+if __name__ == '__main__':
+    if '-h' in sys.argv or '--help' in sys.argv:
+        create_parser({**launcher_options, **options}).print_help()
+        sys.exit()
+
+    # separate the options for what to run from the options of the model
+    launcher, model_arguments = create_parser(launcher_options).parse_known_args()
+    launcher = vars(launcher)
+
+    if launcher['bench']:
+        measure_speed(read_config(model_arguments))
+        sys.exit()
+
+    runs = create_runs(launcher, model_arguments)
+    if launcher['list']:
+        print_runs(runs)
+        sys.exit()
+
+    if launcher['wait_pid'] > 0:
+        wait_for_process(launcher['wait_pid'])
+
+    create_folders()
+    if len(runs) > 1:
+        run_all(runs)
+    else:
+        config = read_config(runs[0])
+        if config['model'] in classical_models:
+            train_classical_model(config)
+        else:
+            train_network(config)

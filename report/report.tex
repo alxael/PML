@@ -1,426 +1,371 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage[margin=2.2cm]{geometry}
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=3cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{amsmath}
-\usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{float}
-\usepackage{caption}
-\usepackage{enumitem}
-\usepackage{xcolor}
+\usepackage{indentfirst}
 \usepackage[hidelinks]{hyperref}
-\setlist{itemsep=1pt,topsep=3pt}
-\captionsetup{font=small}
-% primitive \input: LaTeX's \input leaves tokens that break \bottomrule inside tabular
+\renewcommand{\arraystretch}{1.1}
+% primitive \input: LaTeX's \input leaves tokens that break \hline inside tabular
 \makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
 
-% ---- fill in before submitting ----
-\newcommand{\familyname}{FAMILY\_NAME}
-\newcommand{\firstname}{First\_Name}
-\newcommand{\group}{GROUP}
-% -----------------------------------
-
-\title{Speech Mask Detection (unibuc-speech-mask)\\[2pt]\large Project report --- P1\_\familyname\_\firstname\_\group}
-\author{\familyname{} \firstname, group \group}
-\date{December 2026}
+% #1 file, #2 width, #3 caption
+\newcommand{\chart}[3]{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=#2\linewidth]{figures/#1}
+\caption{#3}
+\end{figure}}
 
 \begin{document}
-\maketitle
 
-\begin{abstract}
-The task is to decide, from a one-second speech recording, whether the speaker wears a surgical mask.
-I started from a deliberately weak baseline (MFCC means + logistic regression, 60.5\% validation
-accuracy), evaluated four classical models on hand-crafted spectral statistics (logistic regression,
-$k$-NN, RBF-SVM, gradient-boosted trees; best 80.5\%) and then convolutional neural networks trained
-from scratch on log-mel spectrograms (best single model 90.3\%, best ensemble 90.7\% on the validation
-set). A systematic analysis showed that almost half of the test set is spoken by people who do not
-appear in the training or validation data, on whom accuracy drops to $\approx$72\%. The final system
-therefore combines an ensemble of CNNs with test-time BatchNorm adaptation and class-balanced
-self-training on the unlabelled test audio, which raised the public leaderboard accuracy from 70.1\%
-to 75.7\%. All models were trained from scratch; no pretrained network or external data was used.
-\end{abstract}
-
-\section{Task and data}
-Each sample is a mono WAV file of exactly 16\,000 samples (1\,s at 16\,kHz, 16-bit PCM). The
-label is 1 if the speaker wears a mask and 0 otherwise. The provided splits contain 8000 training
-clips (3924 / 4076 per class), 1000 validation clips (472 / 528) and 3000 unlabelled test clips. The
-competition metric is accuracy; a constant ``mask'' predictor reaches 52.8\% on validation.
-In this report \emph{precision}, \emph{recall} and \emph{F1} are always computed for the positive class
-``mask'' (label 1) on the official validation set, and all validation numbers use the weights of the
-\emph{last} training epoch (no early stopping on the validation set, which would bias the estimate).
-
-All experiments were run on a single NVIDIA GTX 1660 Ti (6\,GB) with PyTorch. The whole dataset
-($\approx$770\,MB as float32) is kept on the GPU, and spectrograms and augmentations are computed on
-the GPU per mini-batch. A one-off benchmark showed that mixed precision (fp16 autocast) is
-\emph{3.5$\times$ slower} than fp32 on this card (19.3\,s vs 5.4\,s per epoch for the VGG model,
-the GTX 16xx series has no tensor cores), so all training is done in fp32.
-
-\section{Exploratory data analysis}
-\label{sec:eda}
-\begin{itemize}
-\item \textbf{Levels.} Every clip is peak-normalised to exactly 0.708 ($-3$\,dBFS); the RMS level
-  ($-17.1\pm2.2$\,dBFS) is identical for both classes. Loudness therefore carries no information and
-  gain augmentation is pointless.
-\item \textbf{Leakage checks.} There are no duplicate waveforms within or across splits, file ids are
-  shuffled (the probability that two consecutive ids share a label is 0.500) and consecutive clips do
-  not continue each other, so there is nothing to exploit beyond the audio content.
-\item \textbf{Where do the classes differ?} The long-term average spectrum (Figure~\ref{fig:ltas})
-  shows that masked speech has about 2\,dB less energy above 4\,kHz (the expected low-pass effect of
-  the mask, effect size $\approx0.2$) and 2--4\,dB less energy below 50\,Hz (effect size up to 0.55;
-  most likely breath and plosive air bursts that the mask blocks). Between 50\,Hz and 2\,kHz the classes
-  are indistinguishable on average.
-\end{itemize}
-Consequences for the design: no high-pass filtering and $f_{\min}=0$\,Hz in all front-ends; no
-per-utterance normalisation of each frequency band (it would remove exactly this spectral tilt);
-no gain or equalisation augmentation. Because the effects are small per clip, the model has to combine
-many weak cues, which favours learned representations over simple averaged features.
-
-\begin{figure}[H]
+\begin{titlepage}
 \centering
-\includegraphics[width=0.72\linewidth]{figures/ltas_train.png}
-\caption{Long-term average spectrum per class on the training set (top) and the standardised
-difference mask $-$ no-mask per frequency (bottom).}
-\label{fig:ltas}
-\end{figure}
+\vspace*{\fill}
+{\Huge ML Project\par}
+\vspace{0.5cm}
+{\Large Speech Mask Detection\par}
+\vspace{0.8cm}
+{\large Aelenei Alex\par}
+\vspace*{\fill}
+\end{titlepage}
 
-\section{Feature representations and preprocessing}
-\begin{description}
-\item[Clip-level statistics (classical models).] (i) The long-term average spectrum (LTAS): log power
-  of a 512-point FFT (Hann window, hop 256) averaged over time, 257 values; (ii) mean and standard
-  deviation of 20 MFCCs (64 mel bands, $n_\text{fft}=512$, hop 10\,ms), 40 values. Concatenated (297
-  dimensions) and standardised with statistics of the training set.
-\item[Log-mel spectrogram (main CNN input).] 64 mel bands (Slaney scale, 0--8\,kHz), $n_\text{fft}=512$
-  (32\,ms window), hop 160 (10\,ms), power spectrum converted to $10\log_{10}(\cdot+10^{-10})$, giving a
-  $1\times64\times101$ image. Each mel band is standardised with a \emph{global} mean and standard
-  deviation computed over all training frames, so the per-clip spectral tilt is preserved.
-\item[Linear-frequency spectrogram (tried).] $n_\text{fft}=512$, hop 20\,ms, 257 bins; it gives 4$\times$
-  more resolution to the 4--8\,kHz band where the mask acts.
-\item[Raw waveform (tried).] The standardised waveform fed to a 1-D CNN whose first layer is a learned
-  filterbank.
-\end{description}
+\tableofcontents
+\newpage
 
-\paragraph{Augmentation.} All augmentations are implemented on the GPU (\texttt{features.py}):
-\emph{time roll} (an independent random circular shift of each waveform, which is label-preserving
-because the mask cue is stationary over the clip); \emph{SpecAugment} (two frequency masks of
-$\leq8$ bands and two time masks of $\leq10$ frames); \emph{mixup} on spectrograms
-($\lambda\sim\text{Beta}(0.4,0.4)$, soft targets); \emph{time-cutmix} (a random segment is pasted from
-another clip and the target is mixed by length); and \emph{band-limited VTLP} (a random frequency warp
-of $\pm15$--$25\%$ applied only between 100\,Hz and 3.5\,kHz, so that the mask bands are untouched,
-intended to simulate different vocal tracts).
+\section{General information}
 
-\section{Models}
-\subsection{Classical models}
-On the 297-dimensional clip statistics I trained logistic regression, $k$-nearest neighbours,
-an RBF-kernel SVM and histogram gradient-boosted decision trees (scikit-learn), each with a
-small hyperparameter grid (Table~\ref{tab:classic}, Figure~\ref{fig:svmgrid}). The very first baseline
-(only the means of 13 MFCCs + logistic regression) reached 60.5\%.
+The goal of the project is to decide, from a one second recording, whether the person speaking wears a
+surgical mask (label 1) or not (label 0). The metric is accuracy. I started with classical models and
+then moved on to convolutional neural networks, which worked much better. All models were trained from
+scratch, only on the data of the competition.
 
-\begin{table}[H]
-\centering\small
-\caption{Classical models on clip-level LTAS + MFCC statistics: hyperparameter grid and validation
-metrics (best configuration per model in bold).}
-\label{tab:classic}
-\begin{tabular}{llccccc}
-\toprule
-Model & Hyperparameters & Train acc & Val acc & Precision & Recall & F1 \\
-\midrule
+\medskip
+All the code is written in Python, using PyTorch for the neural networks and scikit-learn for the
+classical models. All neural networks were trained on a computer with a GTX 1660Ti with 6GB of memory.
+The whole dataset takes about 770MB, so I kept it on the GPU, and the spectrograms are also computed
+there. I tried mixed precision (\texttt{fp16}) to make training faster, but on this GPU it was 3.5 times
+slower, so everything runs in \texttt{fp32}.
+
+\medskip
+The diagrams of the models were generated automatically using \texttt{torchview} and can be found at the
+end of this document. The training charts and the confusion matrices were generated with
+\texttt{matplotlib}. The accuracy of a model is always the one from the last epoch, not from the best
+one, because choosing the best epoch on the validation data would make the result look better than it is.
+
+\section{Data exploration}
+
+There are 8000 recordings for training, 1000 for validation and 3000 for testing. All of them have
+exactly 16000 samples (1 second at 16kHz). The classes are balanced: 51\% of the training recordings and
+52.8\% of the validation recordings are with a mask. Before training anything, I looked at the data and
+found the following:
+
+\begin{enumerate}
+\item All recordings are normalised to the same peak value (0.708) and the average volume is the same for
+both classes, so the volume does not help.
+\item There are no duplicate recordings and the order of the files says nothing about the label.
+\item The difference between the classes is in the frequencies. With a mask, there is about 2dB less
+energy above 4kHz, because the mask muffles the high frequencies, and 2-4dB less energy under 50Hz, most
+likely because the mask stops the air that hits the microphone. Between 50Hz and 2kHz there is almost no
+difference.
+\end{enumerate}
+
+These differences are small for a single recording, so they are hard to see in the spectrograms below, but
+they become clear in the average over all the training recordings.
+
+\chart{examples.png}{0.8}{Spectrograms of two recordings without a mask (top) and two with a mask
+(bottom). Horizontal axis: time (s), vertical axis: frequency (Hz)}
+\chart{ltas_train.png}{0.72}{Average spectrum of each class (top) and the difference between them, divided
+by the standard deviation (bottom)}
+
+This gave me two rules for the rest of the project: the very low and the very high frequencies must reach
+the model, and I must not normalise each recording separately, because that would erase exactly the
+difference I am looking for.
+
+\section{Preliminary tests}
+
+The first model was intentionally simple: the averages of 13 MFCC coefficients and a logistic regression.
+It obtained 60.5\%, only a little better than always answering ``mask'' (52.8\%). I then used more
+features for each recording, 297 in total:
+
+\begin{enumerate}
+\item \texttt{LTAS} the average spectrum of the recording, 257 values.
+\item \texttt{MFCC} the mean and the standard deviation of 20 MFCC coefficients, 40 values.
+\end{enumerate}
+
+With these features I tested 4 classical models, each with several parameters. The best variant of each
+one is in the following table:
+
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|c|c|c|c|}
+\hline
+model & parameters & training & validation & precision & recall & F1 \\ \hline
 \tabinput{tables/classic.tex}
-\bottomrule
 \end{tabular}
-\end{table}
+\end{center}
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.42\linewidth]{figures/svm_grid.png}
-\caption{RBF-SVM validation accuracy over the $(C,\gamma)$ grid.}
-\label{fig:svmgrid}
-\end{figure}
+The SVM was the best, with 80.5\%. The logistic regression is too simple for this problem, since it
+does not do well even on the training data. For the SVM I tested 9 combinations of \texttt{C} and
+\texttt{gamma}, where \texttt{d} is the number of features:
 
-The linear model underfits (train $\approx$ validation $\approx$ 0.74), $k$-NN is weak in this
-297-dimensional space (0.68 at best), and the RBF-SVM and boosted trees reach 0.79--0.81 while
-almost memorising the training set. That a kernel machine on time-averaged features does this well was a
-first hint that train and validation share speakers (Section~\ref{sec:shift}).
+\chart{svm_grid.png}{0.42}{Validation accuracy of the SVM}
 
-\subsection{Convolutional neural networks (trained from scratch)}
-\begin{description}
-\item[TinyCNN] (24k parameters): three blocks of $3\times3$ convolution (16/32/64 channels), batch
-  normalisation, ReLU and $2\times2$ max-pooling, then global average pooling (GAP) and a linear layer.
-\item[VGG] (1.17M parameters, the main model, similar to CNN14 in PANNs but smaller): four blocks, each
-  with two $3\times3$ convolution--BN--ReLU layers followed by $2\times2$ average pooling, widths
-  32--64--128--256, GAP, dropout 0.3 and a linear layer producing one logit. A \emph{wide} variant
-  (48--96--192--384, 2.64M parameters) was used at the end.
-\item[ResNet-18-like] (2.8M): a stem convolution and four stages of two basic residual blocks
-  (widths 32--256, stride 2 between stages).
-\item[Frequency-preserving head]: instead of GAP, mean and max over time only, keeping the frequency
-  positions, then flattening; tested because \emph{where} in frequency the energy lies matters.
-\item[Raw-waveform 1-D CNN] (0.77M): a strided wide first convolution (81 taps, 64 filters) acting as a
-  learned filterbank, then three blocks of two 1-D convolutions with max pooling, mean+max pooling.
-\end{description}
+The features above are averages over time, so everything that happens during the recording is lost. For
+the neural networks I used the log-mel spectrogram instead: 64 frequency bands and 101 moments in time,
+which can be treated like an image with one channel. Each band is normalised with the mean and standard
+deviation of the whole training set. I tested 3 networks:
 
-\paragraph{Training procedure.} The performance (loss) function is the binary cross-entropy on a single
-logit (\texttt{BCEWithLogitsLoss}), which also accepts the soft targets produced by mixup and label
-smoothing. Optimiser: AdamW (weight decay not applied to biases and BN parameters), batch size 64,
-learning rate $10^{-3}$, cosine decay to 0 with a 5\% linear warm-up, 40 or 80 epochs. One 80-epoch run of the
-VGG takes 13--17 minutes.
+\begin{enumerate}
+\item \texttt{TinyCNN} a convolutional network with 3 convolutional layers and 24 thousand parameters.
+\item \texttt{VGG} a convolutional network with 8 convolutional layers, grouped in 4 blocks, and 1.17
+million parameters. This is the model I chose to develop further.
+\item \texttt{ResNet} a network with 8 residual blocks and 2.79 million parameters.
+\end{enumerate}
 
-\section{Hyperparameter tuning and regularisation}
-Table~\ref{tab:dev} lists the development runs in chronological order. Each row changes one thing
-relative to an earlier row; Figures~\ref{fig:curves04}--\ref{fig:curves06} show the learning curves.
+For \texttt{VGG} I also tried a variant that keeps the position on the frequency axis until the last
+layer (freq.\ head), instead of averaging over it. The results were:
 
-\begin{table}[H]
-\centering\footnotesize
-\setlength{\tabcolsep}{3pt}
-\caption{CNN development runs on the validation set (log-mel input; last-epoch weights).}
-\label{tab:dev}
-\begin{tabular}{lcccccccc}
-\toprule
-Configuration & Params (M) & Epochs & Train acc & Val acc & Precision & Recall & F1 & Val loss \\
-\midrule
-\tabinput{tables/dev.tex}
-\bottomrule
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|c|c|c|c|}
+\hline
+model\_id & model & scheduler & epochs & parameters & training & validation \\ \hline
+\tabinput{tables/preliminary.tex}
 \end{tabular}
-\end{table}
+\end{center}
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\linewidth]{figures/curves_e04.png}
-\caption{Capacity: TinyCNN vs VGG vs ResNet (dashed = training). The large models reach 100\% training
-accuracy and their validation loss rises after epoch $\approx$10, i.e.\ they overfit without augmentation.}
-\label{fig:curves04}
-\end{figure}
+With a constant learning rate, the accuracy of \texttt{TinyCNN} kept jumping by up to 5\% from one epoch to
+the next. With a learning rate that decreases along a cosine, the accuracy becomes stable towards the end of
+the training and the result improved from 73.5\% to 77.7\%, so I kept it for all the other models. The size of the model mattered the most: \texttt{VGG} is
+almost 9\% better than \texttt{TinyCNN}. \texttt{ResNet} is more than twice as large, but it has the same
+accuracy and trains 3 times slower, so I continued with \texttt{VGG}.
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\linewidth]{figures/curves_e05.png}
-\caption{Effect of single regularisers on the VGG (40 epochs).}
-\label{fig:curves05}
-\end{figure}
+\medskip
+The charts below show the problem that was left. \texttt{VGG} and \texttt{ResNet} reach 100\% on the
+training data, while the validation loss starts to grow after about 10 epochs. This is overfitting.
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\linewidth]{figures/curves_e06.png}
-\caption{Seeds, mixup and longer training. With mixup the model needs 80 epochs, after which it is the
-best single model and the best calibrated (lowest validation loss).}
-\label{fig:curves06}
-\end{figure}
+\chart{training_2.png}{1}{Model 2 (TinyCNN)}
+\chart{training_3.png}{1}{Model 3 (VGG)}
+\chart{training_5.png}{1}{Model 5 (ResNet)}
 
-\paragraph{Findings.}
-\begin{itemize}
-\item \textbf{Learning-rate schedule.} Replacing the constant learning rate by cosine decay improved the
-  TinyCNN from 0.735 to 0.777 and removed most of the $\pm5$\,pp epoch-to-epoch fluctuations.
-\item \textbf{Capacity} is the largest single lever: 24k $\to$ 1.17M parameters gave +9\,pp. A 2.4$\times$
-  larger ResNet did not help on validation (0.865 vs 0.864) and was 3$\times$ slower. The
-  frequency-preserving head was slightly worse than GAP (0.856).
-\item \textbf{Regularisation.} The random time roll was the best single augmentation (+1.8\,pp),
-  consistent with the literature on this corpus. Weight decay 0.05 helped (+1.3\,pp). SpecAugment did
-  not help at 40 epochs; mixup gave the best calibration but needed 80 epochs to pay off (0.893). Combining
-  roll, SpecAugment and mixup underfitted in 40 epochs (training accuracy 0.87).
-\item \textbf{Things that did not help:} exponential moving average of the weights (0.865 vs 0.872--0.882
-  for the same configuration), time-cutmix (same accuracy, more biased on the test set),
-  band-limited VTLP (0.879, no gain) and test-time augmentation by circular shifts, which \emph{lowered}
-  accuracy by 0.7--1.3\,pp for every model (a circular shift creates an artificial click, i.e.\ broadband
-  high-frequency energy, exactly where the mask cue lives).
-\item \textbf{Noise level.} Three seeds of the same configuration gave 0.882, 0.872 and 0.875
-  (std 0.005); with $n=1000$ the standard error of an accuracy is $\approx1.1$\,pp, so differences
-  below $\approx1.5$\,pp are not meaningful. Averaging three seeds gave 0.886 and an ensemble of eight
-  heterogeneous models 0.892.
-\end{itemize}
+\section{First generation}
 
-\paragraph{One-factor sweep.} To document the sensitivity to the remaining hyperparameters I varied the
-learning rate, batch size, label smoothing (a modification of the loss function) and dropout around one
-reference configuration (VGG + roll + mixup, 40 epochs), one at a time (Table~\ref{tab:hp},
-Figure~\ref{fig:lr}).
+After the preliminary tests, I tried to reduce the overfitting of \texttt{VGG}. All the models use
+\texttt{AdamW}, a batch size of 64, a learning rate of $10^{-3}$ and \texttt{BCEWithLogitsLoss}. What I
+tested:
 
-\begin{table}[H]
-\centering\small
-\caption{One-factor-at-a-time sweep around the reference (VGG, roll + mixup, lr $10^{-3}$, batch 64,
-dropout 0.3, no label smoothing, 40 epochs).}
-\label{tab:hp}
-\begin{tabular}{llccccc}
-\toprule
-Factor & Value & Val acc & Precision & Recall & F1 & Val loss \\
-\midrule
-\tabinput{tables/hp.tex}
-\bottomrule
+\begin{enumerate}
+\item \texttt{roll} the recording is shifted in time by a random amount, and what comes out at the end is
+moved to the beginning. It was also reported as the most useful augmentation for this problem in
+\href{https://arxiv.org/abs/2008.04590}{\underline{this article}}.
+\item \texttt{mixup} two recordings and their labels are mixed in a random proportion.
+\item \texttt{SpecAugment} random frequency bands and moments in time are hidden.
+\item \texttt{cutmix} a piece of the recording is replaced with a piece from another one.
+\item \texttt{VTLP} the frequencies between 100Hz and 3.5kHz are stretched or compressed, to imitate other
+voices.
+\item \texttt{EMA} the final weights are an average of the weights during training.
+\item a larger \texttt{weight\_decay}, 0.05 instead of 0.0001.
+\end{enumerate}
+
+I trained 14 models, represented in the following table:
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{|c|c|c|c|c|c|c|c|}
+\hline
+model\_id & model & augmentation & seed & weight\_decay & epochs & training & validation \\ \hline
+\tabinput{tables/first.tex}
 \end{tabular}
-\end{table}
+\end{center}
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.9\linewidth]{figures/lr_sweep.png}
-\caption{Validation accuracy and loss per epoch for different peak learning rates.}
-\label{fig:lr}
-\end{figure}
+Models 6, 11 and 12 are the same, only the random seed is different, and their accuracy varies between
+87.2\% and 88.2\%. This means that a difference of about 1\% between two models may be just luck. With
+this in mind, the conclusions were:
 
-\input{tables/hp_text.tex}
+\begin{enumerate}
+\item \texttt{roll} was the most useful augmentation on its own (from 86.4\% to 88.2\%), followed by the
+larger \texttt{weight\_decay} (87.7\%).
+\item \texttt{mixup} did not seem useful at first, but it only needed more time. With 80 epochs instead
+of 40, model 15 obtained 89.3\%, the best result of a single model in this generation, and also the
+smallest validation loss.
+\item All the augmentations together were too much for 40 epochs, and the model did not learn well
+enough even on the training data (87\%).
+\item \texttt{cutmix}, \texttt{VTLP} and \texttt{EMA} did not help.
+\end{enumerate}
 
-\section{The test set is different: unseen speakers}
-\label{sec:shift}
-A routine check showed that every model predicted ``mask'' for 57--67\% of the test clips but only
-$\approx$52\% of the validation clips, and was much less confident on test. Several analyses explain this:
-\begin{itemize}
-\item \textbf{Adversarial validation.} A gradient-boosting classifier asked to tell which split a clip
-  comes from (labels never used) reaches AUC 0.534 for train vs validation (indistinguishable) but
-  \textbf{0.975 for train vs test}. No single feature separates the splits (best single-feature AUC
-  0.63), which is the signature of different speakers rather than a different channel.
-\item \textbf{Voice pitch.} The median F0 per clip is 175\,Hz on train, 165\,Hz on validation and only
-  123\,Hz on test (Figure~\ref{fig:f0}); 67\% of the test clips have F0 below 165\,Hz versus 47\% on train,
-  and test contains a group of very deep voices ($\approx$90\,Hz) that is almost absent from training.
-\item \textbf{Bias.} In training the label is balanced in every pitch band (P(mask) 0.47--0.56), yet the
-  models called 69\% of low-pitched test clips ``mask'' and only $\approx$40\% of high-pitched ones.
-\item \textbf{Speaker clusters.} Hand-crafted voice features could not isolate speakers, so I trained a
-  small speaker encoder \emph{from scratch, without labels, on the competition audio} (SimCLR-style
-  contrastive learning: two crops of the same clip are positives; input restricted to 60--2000\,Hz where
-  the mask has no effect). K-means with $K=32$ on its embeddings reveals five clusters (all deep male
-  voices) that contain 1386 test clips (46\% of the test set) but only 70 training clips --- speakers that
-  were never seen in training. The validation set contains 83 clips from these clusters.
-\end{itemize}
+\chart{training_6.png}{1}{Model 6 (VGG with roll)}
+\chart{training_15.png}{1}{Model 15 (VGG with roll and mixup, 80 epochs)}
 
-\begin{figure}[H]
-\centering
-\includegraphics[height=5.4cm]{figures/f0_splits.png}\hfill
-\includegraphics[height=5.4cm]{figures/ltas_splits.png}
-\caption{Left: distribution of the median F0 per clip in each split. Right: LTAS per split and the
-standardised differences test$-$train and validation$-$train.}
-\label{fig:f0}
-\end{figure}
+Compared to model 3, the validation loss of model 15 no longer grows and it stays close to the training
+loss.
 
-On those 83 ``unseen-speaker'' validation clips accuracy falls from $\approx$0.90 (seen speakers) to
-$\approx$0.72, in line with the $\approx$70\% reported for speaker-independent evaluation on the
-original ComParE 2020 Mask corpus. The validation set therefore strongly overestimates test accuracy.
-I tried two proxies for unseen speakers: holding out clusters of hand-crafted voice features (no accuracy
-drop at all, 0.881, so useless) and holding out clusters of the learned speaker embedding (2354 clips,
-accuracy 0.861, a mild but usable shift). Table~\ref{tab:proxy} compares variants on the latter.
+\medskip
+I also checked if the parameters I had chosen were good, by changing one at a time, starting from model
+14:
 
-\begin{table}[H]
-\centering\small
-\caption{Held-out speaker-cluster proxy (6 clusters removed from training, 2354 evaluation clips).}
-\label{tab:proxy}
-\begin{tabular}{lccccc}
-\toprule
-Configuration & Acc & Precision & Recall & F1 & Loss \\
-\midrule
-\tabinput{tables/proxy.tex}
-\bottomrule
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+parameter & value & validation & precision & recall & F1 \\ \hline
+\tabinput{tables/sweep.tex}
 \end{tabular}
-\end{table}
+\end{center}
 
-The raw-waveform CNN is clearly worse ($-4.7$\,pp), VTLP does not help and SpecAugment becomes slightly
-beneficial with the long schedule. A linear-frequency spectrogram (257 bins) was also tried in the
-self-training setting below: it learned much more slowly and was 13\,pp behind the log-mel model
-after 40 epochs, so it was stopped.
+\chart{lr_sweep.png}{0.95}{Validation accuracy and loss for different learning rates}
 
-\section{Adapting to the test speakers}
-\paragraph{Test-time BatchNorm adaptation (AdaBN).} Before predicting, the running statistics of all
-BatchNorm layers are re-estimated on the (unlabelled) target clips. This never hurt validation accuracy
-and reduced the over-prediction of ``mask'' on test from 0.60 to 0.53.
+A learning rate larger than $10^{-3}$ is worse. For the other parameters the differences are about 1\% or
+less, so I kept the initial values.
 
-\paragraph{Unsuccessful adaptations.} Shifting the logits so that the predicted mask rate equals the
-training prior was neutral; centring the logits per speaker cluster lowered validation accuracy by
-6\,pp; subtracting each speaker cluster's mean spectrum (``speaker normalisation'') lowered the proxy
-accuracy by 5\,pp. Both fail because many clusters partially correspond to a single recording session
-(one class dominates), so removing the cluster average removes the mask cue itself.
+\medskip
+To improve the result, I averaged the probabilities given by several models. With 6 models (6, 9, 15,
+16, 17 and 18) I obtained 90.3\% on the validation data, better than any single model.
 
-\paragraph{Class-balanced self-training (pseudo-labelling).} The ensemble predicts the unlabelled test
-clips; within each of five F0 bands, the most confident 60--80\% are kept, \emph{half labelled mask
-and half no-mask} (the training data is balanced in every band, which counteracts the pitch bias).
-New models are trained on the labelled data plus these pseudo-labelled clips. To measure the effect
-fairly, the first round pseudo-labelled the validation audio in the same way (labels never used):
-the student reaches 0.903 (with AdaBN) against 0.885 for the same recipe without self-training, and its
-predicted mask rate is flat across pitch bands. Three rounds were run (1794, 2094 and 2396 test clips
-were kept; every clip kept in two rounds got the same label). Table~\ref{tab:adapt} summarises
-validation metrics with and without AdaBN, separately for seen and unseen speakers;
-Figure~\ref{fig:conf} shows the confusion matrix of the best validation ensemble and
-Figure~\ref{fig:bars} compares all models.
+\section{Second generation}
 
-\begin{table}[H]
-\centering\small
-\setlength{\tabcolsep}{4pt}
-\caption{Validation metrics with and without AdaBN, and accuracy on seen (917 clips) vs unseen (83
-clips) speakers. Self-trained models used pseudo-labelled validation \emph{audio} (never its labels).}
-\label{tab:adapt}
-\begin{tabular}{llcccccc}
-\toprule
-Model & Inference & Acc & Precision & Recall & F1 & Acc seen & Acc unseen \\
-\midrule
+Before making a submission, I noticed a strange thing: the models answered ``mask'' for 57-67\% of the test
+recordings, but for only about 52\% of the validation ones. They were also much less sure of their answers on
+the test data. So I compared the test data with the training data:
+
+\begin{enumerate}
+\item I trained a classifier to guess if a recording comes from the training data or from the test data.
+It could tell them apart almost perfectly (AUC 0.975). For the training and validation data it could not (AUC 0.534).
+\item The voices in the test data are lower. The median pitch is 123Hz, compared to 175Hz in the training
+data, and there is a group of very low voices, around 90Hz, that is almost missing from training.
+\item I trained a small network, without labels, to recognise which recordings have a similar voice, and
+then I grouped all the recordings in 32 clusters. In 5 of the clusters there are 1386 test recordings
+(46\% of the test data) and only 70 training recordings.
+\end{enumerate}
+
+\chart{f0_splits.png}{0.72}{Pitch of the voice in the training, validation and test data}
+\chart{ltas_splits.png}{0.72}{Average spectrum of each dataset (top) and the differences compared to the
+training data (bottom)}
+
+The conclusion is that almost half of the test data comes from people the models have never heard, while
+the validation data comes mostly from the same people as the training data. The second chart also explains
+the wrong answers: around 4kHz the new voices have less energy, just like the voices with a mask. In
+the validation data there are 83 recordings from those 5 clusters, and on them the accuracy drops from
+about 90\% to about 72\%.
+
+\medskip
+From here on, the goal was no longer to improve the validation accuracy, but to adapt the models to the
+new voices. Two methods worked, and neither uses the labels of the test data:
+
+\begin{enumerate}
+\item \texttt{AdaBN} before making predictions, the statistics of the \texttt{BatchNorm} layers are
+computed again on the test recordings. For model 16, the proportion of ``mask'' answers dropped from
+60\% to 53\%.
+\item \texttt{self-training} the models of the first generation label the test recordings, I keep only
+the answers they are most sure of, and then I train new models on these recordings too. Because the models
+answered ``mask'' too often for low voices, I split the recordings in 5 groups by pitch and from each group
+I kept the same number of recordings with and without a mask, as in the training data.
+\end{enumerate}
+
+The effect can be seen in the following chart. In the training data, about half of the recordings are with
+a mask for any pitch, so a good model should be close to the dashed line everywhere.
+
+\chart{mask_rate_bands.png}{0.95}{Proportion of ``mask'' answers on the test data, by the pitch of the voice
+(models 16 and 20). The dashed line is the proportion in the training data}
+
+I trained 3 models this way to test the method, with 1794 test recordings labelled by the first
+generation. I labelled the validation recordings in the same manner, without using their real labels, so
+that the comparison is fair. Model 22 is a \texttt{VGG} with layers 1.5 times wider (2.64 million
+parameters). The last two columns are the accuracy with \texttt{AdaBN} for the voices that are in the
+training data and for the 83 recordings with new voices:
+
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|c|c|c|c|}
+\hline
+model\_id & model & self-training & validation & with AdaBN & known voices & new voices \\ \hline
 \tabinput{tables/adapt.tex}
-\bottomrule
 \end{tabular}
-\end{table}
+\end{center}
+
+Model 20 obtained 90.3\%, compared to 88.5\% for the same model without self-training (model 16). For the new
+voices the results are too close to say which model is better, because with 83 recordings one mistake means
+more than 1\%. The answer came only from the submissions.
+
+\medskip
+For the final models I repeated the labelling with the new models, each time keeping more recordings
+(2094, then 2396), and I also added the validation data to the training data. The final models are trained
+for 80 epochs, most of them with \texttt{roll}, \texttt{mixup} and \texttt{SpecAugment}, and one training
+takes about 17 minutes, or about twice as long for the wider model. All the submissions use \texttt{AdaBN} and
+the average of several models. The public accuracy is calculated on 30\% of the test data:
+
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|}
+\hline
+submission & models & public accuracy \\ \hline
+1 & 6 models from the first generation & 0.70111 \\ \hline
+2 & 7 models with self-training & 0.74666 \\ \hline
+3 & 8 models with self-training, 2 of them wider & \textbf{0.75666} \\ \hline
+\end{tabular}
+\end{center}
+
+The first submission has 90.7\% on the validation data and only 70.1\% on the test data, which confirms the
+problem with the new voices. Self-training brought 4.6\% and the last submission another 1\%, so the final
+public accuracy is 75.67\%.
+
+\medskip
+I also tried other things that did not work:
+
+\begin{enumerate}
+\item Averaging the predictions for several shifted versions of the same recording lowered the accuracy by
+about 1\%. Shifting creates a click in the middle of the recording, which has a lot of energy in the high
+frequencies.
+\item A network that receives the raw signal instead of the spectrogram (\texttt{Wav1D}) was almost 5\%
+worse, in a test where I left some groups of voices out of the training data. A spectrogram with 257 linear frequency bands instead of the 64 mel bands was 13\% behind after 39
+epochs, so I stopped it.
+\item Correcting the answers or the spectrum separately for each cluster of voices lowered the accuracy by
+5-6\%. Some clusters contain mostly recordings from a single class, so the correction also removed the
+effect of the mask.
+\end{enumerate}
+
+Below are the confusion matrices for the models with self-training and for the 6 models of the first
+generation together (the ensemble), all with \texttt{AdaBN}, on the validation data. The final models do not have one,
+because they were also trained on the validation data. The mistakes are split almost equally between the two
+classes. After them are the diagrams of the models.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.34\linewidth]{figures/confusion.png}
-\caption{Confusion matrix of the best validation ensemble (6 supervised models with AdaBN).}
-\label{fig:conf}
+\begin{minipage}{0.45\linewidth}\centering
+\includegraphics[width=0.9\linewidth]{figures/confusion_20.png}
+\caption{Confusion matrix for model 20}
+\end{minipage}\hfill
+\begin{minipage}{0.45\linewidth}\centering
+\includegraphics[width=0.9\linewidth]{figures/confusion_21.png}
+\caption{Confusion matrix for model 21}
+\end{minipage}
 \end{figure}
 
-\begin{figure}[tbp]
+\begin{figure}[H]
 \centering
-\includegraphics[width=0.7\linewidth]{figures/models_bar.png}
-\caption{Validation accuracy and F1 (mask class) of the best configuration of every classical model and
-of all CNN development runs.}
-\label{fig:bars}
+\begin{minipage}{0.45\linewidth}\centering
+\includegraphics[width=0.9\linewidth]{figures/confusion_22.png}
+\caption{Confusion matrix for model 22}
+\end{minipage}\hfill
+\begin{minipage}{0.45\linewidth}\centering
+\includegraphics[width=0.9\linewidth]{figures/confusion_ensemble.png}
+\caption{Confusion matrix for the ensemble}
+\end{minipage}
 \end{figure}
 
-\section{Final system and leaderboard results}
-The final models are VGG networks (1.17M and 2.64M parameters) on 64-band log-mel spectrograms, trained
-for 80 epochs with time roll, mixup ($\alpha=0.4$), SpecAugment, AdamW (lr $10^{-3}$, weight decay
-0.05) and a cosine schedule, on the training \emph{and} validation data plus the class-balanced
-pseudo-labelled test clips; predictions use AdaBN on the test set and are averaged over the ensemble.
+\newcommand{\diagram}[2]{%
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.93\textheight,keepaspectratio]{figures/model_#1.png}
+\caption{#2}
+\end{figure}}
+\clearpage
+\diagram{tiny}{TinyCNN}
+\diagram{vgg}{VGG (continues in the second column)}
+\diagram{resnet}{ResNet. Each BasicBlock has 2 convolutional layers}
+\diagram{wav1d}{Wav1D (continues in the second column)}
 
-\begin{table}[H]
-\centering\small
-\caption{Public leaderboard (30\% of the test set).}
-\label{tab:lb}
-\begin{tabular}{lp{8.6cm}c}
-\toprule
-Submission & Content & Public acc \\
-\midrule
-v1 & 6 supervised CNNs (no self-training) + AdaBN & 0.70111 \\
-v2 & 7 self-trained CNNs (rounds 1--2) + AdaBN & 0.74666 \\
-v3 & 8 self-trained CNNs incl.\ 2 wide VGGs (rounds 2--3) + AdaBN & \textbf{0.75666} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Self-training on the test speakers gave +4.6\,pp and the wider networks with a third round another
-+1.0\,pp. The gap between validation ($\approx$0.90) and leaderboard ($\approx$0.75) is almost exactly
-what the unseen-speaker analysis predicted.
-
-\section{Summary of unsuccessful or neutral attempts}
-\begin{itemize}
-\item Mixed-precision training (3.5$\times$ slower on this GPU).
-\item Frequency-preserving classification head; ResNet instead of VGG (no gain, 3$\times$ slower).
-\item EMA of weights; test-time augmentation with circular shifts (harmful).
-\item SpecAugment and mixup with a 40-epoch budget (they only help with 80 epochs).
-\item Time-cutmix; band-limited VTLP (no gain).
-\item Label smoothing 0.1, dropout 0.5, learning rates above $10^{-3}$ (no gain or worse).
-\item Raw-waveform 1-D CNN and linear-frequency STFT input (clearly worse).
-\item Hand-crafted voice clusters as a speaker-independent proxy (did not simulate unseen speakers).
-\item Prior shift, per-cluster logit centring and per-cluster spectral normalisation at test time.
-\end{itemize}
-
-\section{Conclusions}
-On data drawn from the same speakers, a 1.2M-parameter CNN on log-mel spectrograms with time roll and
-mixup reaches about 90\% accuracy, far above classical models on averaged spectral features (SVM 80.5\%).
-The real difficulty of this competition is that the test set is dominated by speakers absent from the
-training data. Recognising this required looking beyond validation accuracy (adversarial validation,
-pitch statistics and a self-supervised speaker embedding). Adapting to the test speakers with AdaBN and
-class-balanced self-training was the most effective change, and documented negative results (TTA,
-speaker normalisation, linear spectrograms) were as informative as the positive ones.
-
-\appendix
-\section{Code}
-{\sloppy
-All code is in Python files (no notebooks). The main files are: \texttt{data.py} (loading and caching),
-\texttt{features.py} (GPU front-ends and augmentations), \texttt{models.py} (all networks),
-\texttt{train.py} (training with all options), \texttt{adapt.py} (AdaBN), \texttt{make\_pseudo.py}
-(class-balanced pseudo-labels), \texttt{ensemble.py} (averaging and submission files),
-\texttt{baseline\_classic.py} and \texttt{classic\_report.py} (classical models), \texttt{explore.py},
-\texttt{adversarial.py}, \texttt{f0.py}, \texttt{spk\_ssl.py} (analyses) and \texttt{report\_tables.py}
-(tables and figures of this report).
-
-}
 \end{document}

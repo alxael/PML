@@ -1,6 +1,6 @@
 # 02 — Deliberately weak baseline: hand-crafted features + classical classifiers
 
-Script: `src/baseline_classic.py`. Train on `train` (8000), evaluate on `validation` (1000).
+Run: `src/train.py --exp baseline` (group `[baseline]` of `experiments.txt`). Train on `train` (8000), evaluate on `validation` (1000).
 
 Features:
 - `mfcc_mean13`: mean of 13 MFCCs over time (librosa, n_fft 512, hop 160, 64 mels, fmin 0).

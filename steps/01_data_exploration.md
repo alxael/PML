@@ -1,7 +1,8 @@
 # 01 — Data exploration
 
-Scripts: `src/data.py` (builds int16 caches `results/cache/{split}_wav.npy` + `{split}_names.npy`),
-`src/explore.py`, `src/explore2.py`. Figures in `images/`.
+Scripts: `src/data.py wav` (builds int16 caches `results/cache/{split}_wav.npy` + `{split}_names.npy`),
+`src/explore.py overview lowfreq`. Figures in `images/`.
+All data-exploration code is in `src/explore.py`, one sub-command per analysis (run `python src/explore.py` without arguments to see the list).
 
 ## Format
 - All 12 000 files: 16 kHz, mono, PCM_16, exactly 16 000 samples (1.000 s). No padding needed.

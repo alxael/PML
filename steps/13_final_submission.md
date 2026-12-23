@@ -51,14 +51,14 @@ on test) is wrong for this test set.
 ## Reproduce
 ```bash
 source .venv/bin/activate
-python src/data.py                      # waveform caches
-python src/f0.py                        # per-clip F0 (needed by pseudo-labelling)
-python src/spk_ssl.py                   # optional: speaker clusters for the analysis
-bash src/runq.sh queues/q05.txt ...     # supervised models (see queue files / runs.csv for exact args)
-python src/adapt.py --runs <runs>       # AdaBN predictions -> results/preds/*_adabn_{val,test}.npy
-python src/make_pseudo.py --split test --preds <files> --frac 0.7 --out pl2_test70.npy
-bash src/runq.sh queues/q13.txt         # final students (q14: two more seeds)
-python src/ensemble.py --kind adabn --test_only f_RS_s0,f_RS_s1,f_RS_s2,f_RS_s3,f_R_s4,p_R,p_R_s1 --out sub.csv
+python src/data.py wav                          # waveform caches
+python src/data.py f0                           # per-clip F0 (needed by pseudo-labelling)
+python src/data.py speakers                     # optional: speaker clusters for the analysis
+python src/train.py --exp q05,q06,q07,q09       # supervised models (groups of experiments.txt)
+python src/evaluate.py predict --adabn --runs <runs>    # AdaBN predictions -> results/preds/*_adabn_{val,test}.npy
+python src/data.py pseudo --split test --preds <files> --frac 0.7 --out pl2_test70.npy
+python src/train.py --exp q13,q14               # final students
+python src/evaluate.py submit --adabn --runs f_RS_s0,f_RS_s1,f_RS_s2,f_RS_s3,f_R_s4,p_R,p_R_s1 --out sub.csv
 ```
 Every run's exact arguments are stored as JSON in `results/runs.csv`; per-epoch curves in `results/data/`.
 

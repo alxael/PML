@@ -1,10 +1,10 @@
 # 07 — Distribution shift: the test set contains (mostly) unseen speakers
 
-Triggered by a routine check (`src/balance.py`): every model predicts "mask" for **57–67% of test clips**
+Triggered by a routine check (`src/evaluate.py score`): every model predicts "mask" for **57–67% of test clips**
 but only ~52% of validation clips (true validation rate 52.8%), and is much less confident on test
 (e.g. e06_roll_mix_80: 52% of test clips with p∉[0.1,0.9] vs 70% on validation).
 
-## Adversarial validation (`src/adversarial.py`)
+## Adversarial validation (`src/explore.py adversarial`)
 Gradient boosting on clip-level LTAS + MFCC statistics, 5-fold CV, balanced classes, **labels never used**:
 
 | Discriminate | AUC |
@@ -14,14 +14,14 @@ Gradient boosting on clip-level LTAS + MFCC statistics, 5-fold CV, balanced clas
 | train vs test | **0.975** (almost perfectly separable) |
 | validation vs test | 0.850 (smaller sample) |
 
-## What differs? (`src/shift.py`, `src/shift2.py`, `images/ltas_splits.png`)
+## What differs? (`src/explore.py shift feature_auc`, `images/ltas_splits.png`)
 - No single feature separates train/test (best single-feature AUC 0.63) → it is a *multivariate* identity-like
   difference, the signature of different speakers rather than a global channel change.
 - Largest per-band LTAS differences: test has +1.8 dB at 50–300 Hz (peak 90–150 Hz) and −1.2 dB at
   3.5–4.5 kHz. The 3.8–4.3 kHz dip **coincides with the strongest mask cue** (mask − no-mask in train),
   which explains the over-prediction of "mask" on test.
 
-## Voice pitch (`src/f0.py`, `images/f0_splits.png`)
+## Voice pitch (`src/data.py f0`, `src/explore.py f0`, `images/f0_splits.png`)
 | Split | median F0 | fraction of clips with F0 < 165 Hz |
 |---|---|---|
 | train | 175 Hz | 0.465 |
@@ -29,7 +29,7 @@ Gradient boosting on clip-level LTAS + MFCC statistics, 5-fold CV, balanced clas
 | test | **123 Hz** | **0.672** |
 
 Test has a distinct ~90 Hz voice group barely present in train/val, and fewer female voices.
-Nearest-neighbour distances to train (`src/nn_dist.py`): train→train 6.47, validation→train 6.61,
+Nearest-neighbour distances to train (`src/explore.py nn_dist`): train→train 6.47, validation→train 6.61,
 test→train **7.07** (median) — test clips are further from anything seen in training.
 
 ## Bias of the current best model on test (e06_roll_mix_80), by pitch band

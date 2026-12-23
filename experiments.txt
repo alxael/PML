@@ -1,0 +1,146 @@
+# Named training configurations: every line is a set of `python src/train.py` options, [group] starts a group.
+#   python src/train.py --exp e07_R          one run
+#   python src/train.py --exp q05,q06        whole groups, one run after the other
+#   python src/train.py --list               all names
+
+[q03]
+# steps 03-04: tiny CNN, constant learning rate and then cosine
+--name e03_tiny --model tiny --epochs 30 --lr 1e-3
+--name e04_tiny_cos --model tiny --epochs 40 --lr 1e-3 --sched cosine
+
+[q04]
+# step 04: capacity + schedule (no augmentation yet)
+--name e04_vgg_gap --model vgg --epochs 40 --lr 1e-3 --sched cosine
+--name e04_vgg_freq --model vgg --head freq --epochs 40 --lr 1e-3 --sched cosine
+--name e04_res_gap --model resnet --epochs 40 --lr 1e-3 --sched cosine
+--name e04_res_freq --model resnet --head freq --epochs 40 --lr 1e-3 --sched cosine
+
+[q05]
+# step 05: regularisation / augmentation on VGG (gap head), 40 epochs cosine
+--name e05_vgg_roll --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000
+--name e05_vgg_spec --model vgg --epochs 40 --lr 1e-3 --sched cosine --specaug 2,8,2,10
+--name e05_vgg_mix --model vgg --epochs 40 --lr 1e-3 --sched cosine --mixup 0.4
+--name e05_vgg_wd --model vgg --epochs 40 --lr 1e-3 --sched cosine --wd 0.05
+--name e05_vgg_all --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --specaug 2,8,2,10 --mixup 0.4
+
+[q06]
+# step 06: seed noise of the roll config + combos + longer training
+--name e06_roll_s1 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --seed 1
+--name e06_roll_s2 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --seed 2
+--name e06_roll_mix --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4
+--name e06_roll_mix_80 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4
+--name e06_roll_ema --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --ema 0.999
+
+[q07]
+# step 07: recipe R = VGG + roll + mixup 0.4 + wd 0.05, 80 epochs cosine; variations
+--name e07_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
+--name e07_R_cutmix --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --cutmix 0.5
+--name e07_R_mel128 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --n_mels 128
+--name e07_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
+--name e07_R_120 --model vgg --epochs 120 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
+
+[q08]
+# step 08: speaker-shift proxy = hold out the 6 most test-like pseudo-speaker groups (8,2,22,21,5,0)
+--name h_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_vtlp --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.15 --holdout 8,2,22,21,5,0
+--name h_roll40 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 8,2,22,21,5,0
+--name h_R_cutmix --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --cutmix 0.5 --holdout 8,2,22,21,5,0
+
+[q09]
+# step 09: speaker-invariance augmentation (band-limited VTLP) + architecture diversity; recipe R, official val
+--name e09_R_vtlp15 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.15
+--name e09_R_vtlp25 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.25
+--name e09_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05
+--name e09_R_mel128 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --n_mels 128
+
+[q10]
+# step 10: unseen-speaker proxy = hold out 6 SSL speaker clusters (17,25,9,7,30,26; F0 101-229 Hz, ~2100 train clips)
+--name s_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_roll40 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_vtlp25 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --vtlp 0.25 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_wav1d --model wav1d --fe raw --widths 64,128,256,256 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name s_R_spec --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+
+[q11]
+# step 11: self-training with class-balanced pseudo-labels (from 6-model AdaBN ensemble) on test + val audio
+--name p_R --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy
+--name p_R_s1 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy --seed 1
+--name s_R_spknorm --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --spknorm 32 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+
+[q12]
+# step 12: R + SpecAugment on official val (ensemble members) + capacity check on S-proxy
+--name e12_R_spec --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10
+--name s_R_spec_wide --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --holdout 17,25,9,7,30,26 --group_file groups_spk32
+--name e12_R_spec_s1 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 1
+
+[q13]
+# step 13: FINAL students: train+val (all labels) + round-2 class-balanced test pseudo-labels, recipe R + SpecAugment
+--name f_RS_s0 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 0
+--name f_RS_s1 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 1
+--name f_RS_s2 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 2
+
+[q14]
+# step 13b: more final seeds (single models disagree on ~10% of test clips -> variance reduction by ensembling)
+--name f_RS_s3 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 3
+--name f_R_s4 --trainval --pseudo_test results/preds/pl2_test70.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --seed 4
+
+[q15]
+# step 14: round-3 students: train+val + round-3 pseudo-labels (80% of test, from the v2 ensemble)
+--name g_RS_s10 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 10
+--name g_RS_s11 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 11
+--name g_RS_s12 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 12
+--name g_RS_s13 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 13
+--name g_R_s14 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --seed 14
+
+[q16]
+# step 15 (option B) probes: same setup as p_R (train + round-1 pseudo test/val), bigger change in front-end or width
+--name p_stft --model vgg --fe stft --n_fft 512 --hop 320 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy
+--name p_wide --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --pseudo_test results/preds/pl_ens6_test60.npy --pseudo_val results/preds/pl_ens6_val60.npy
+
+[q17]
+# step 15 finals: wide VGG, train+val + round-3 pseudo-labels (pl3_test80), SpecAugment
+--name w_RS_s20 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 20
+--name w_RS_s21 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 21
+
+[q18]
+# report: one-factor hyperparameter sweep around e06_roll_mix (VGG, roll + mixup 0.4, lr 1e-3, bs 64, wd 1e-4, dropout 0.3, 40 ep cosine)
+--name hp_lr3e-4 --model vgg --epochs 40 --lr 3e-4 --sched cosine --roll 16000 --mixup 0.4
+--name hp_lr3e-3 --model vgg --epochs 40 --lr 3e-3 --sched cosine --roll 16000 --mixup 0.4
+--name hp_lr1e-2 --model vgg --epochs 40 --lr 1e-2 --sched cosine --roll 16000 --mixup 0.4
+--name hp_bs32 --model vgg --epochs 40 --lr 1e-3 --bs 32 --sched cosine --roll 16000 --mixup 0.4
+--name hp_bs128 --model vgg --epochs 40 --lr 1e-3 --bs 128 --sched cosine --roll 16000 --mixup 0.4
+--name hp_ls0.1 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --ls 0.1
+--name hp_drop0.5 --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --dropout 0.5
+
+[baseline]
+# step 02: first classical baselines on different feature sets
+--name base_mfccmean13_logreg --model logreg --features mfccmean13 --C 1
+--name base_mfcc20_logreg --model logreg --features mfcc20 --C 1
+--name base_mfcc20_svm --model svm --features mfcc20 --C 10 --gamma scale
+--name base_ltas512_logreg --model logreg --features ltas512 --C 1
+--name base_ltas512_svm --model svm --features ltas512 --C 10 --gamma scale
+--name base_ltas512_mfcc20_logreg --model logreg --features ltas512+mfcc20 --C 1
+--name base_ltas512_mfcc20_svm --model svm --features ltas512+mfcc20 --C 10 --gamma scale
+
+[classic]
+# step 15: classical-model grid of the report (LTAS + MFCC statistics, 297 dims)
+--name classic_logreg_C0.01 --model logreg --features ltas512+mfcc20 --C 0.01
+--name classic_logreg_C0.1 --model logreg --features ltas512+mfcc20 --C 0.1
+--name classic_logreg_C1 --model logreg --features ltas512+mfcc20 --C 1
+--name classic_logreg_C10 --model logreg --features ltas512+mfcc20 --C 10
+--name classic_knn_k1 --model knn --features ltas512+mfcc20 --k 1
+--name classic_knn_k5 --model knn --features ltas512+mfcc20 --k 5
+--name classic_knn_k15 --model knn --features ltas512+mfcc20 --k 15
+--name classic_knn_k51 --model knn --features ltas512+mfcc20 --k 51
+--name classic_svm_C1_g0.3 --model svm --features ltas512+mfcc20 --C 1 --gamma 0.3/d
+--name classic_svm_C1_g1.0 --model svm --features ltas512+mfcc20 --C 1 --gamma 1.0/d
+--name classic_svm_C1_g3.0 --model svm --features ltas512+mfcc20 --C 1 --gamma 3.0/d
+--name classic_svm_C10_g0.3 --model svm --features ltas512+mfcc20 --C 10 --gamma 0.3/d
+--name classic_svm_C10_g1.0 --model svm --features ltas512+mfcc20 --C 10 --gamma 1.0/d
+--name classic_svm_C10_g3.0 --model svm --features ltas512+mfcc20 --C 10 --gamma 3.0/d
+--name classic_svm_C100_g0.3 --model svm --features ltas512+mfcc20 --C 100 --gamma 0.3/d
+--name classic_svm_C100_g1.0 --model svm --features ltas512+mfcc20 --C 100 --gamma 1.0/d
+--name classic_svm_C100_g3.0 --model svm --features ltas512+mfcc20 --C 100 --gamma 3.0/d
+--name classic_gbdt_lr0.05 --model gbdt --features ltas512+mfcc20 --tree_lr 0.05 --trees 300
+--name classic_gbdt_lr0.1 --model gbdt --features ltas512+mfcc20 --tree_lr 0.1 --trees 300

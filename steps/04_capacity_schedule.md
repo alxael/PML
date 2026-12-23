@@ -1,7 +1,7 @@
 # 04 — Capacity and learning-rate schedule (no augmentation)
 
 ## Engineering finding: fp16 is slower here
-`src/bench.py` (VGG, idle GPU, 8000 clips/epoch):
+`src/train.py --bench --model vgg` (VGG, idle GPU, 8000 clips/epoch):
 
 | precision | channels_last | ms/step (bs 64) | s/epoch |
 |---|---|---|---|

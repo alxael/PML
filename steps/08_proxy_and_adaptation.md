@@ -1,6 +1,6 @@
 # 08 — Looking for a speaker-shift validation proxy; test-time adaptation
 
-## 8.1 Pseudo-speaker groups (`src/groups.py`)
+## 8.1 Pseudo-speaker groups (`src/data.py groups`)
 Voice features that avoid the mask bands (log-mel 60–3400 Hz shape statistics + median F0), PCA, KMeans
 K=24 over train+val+test jointly. Label balance inside groups is fine (P(mask) 0.43–0.58, mean
 |P−0.5| = 0.033), i.e. groups capture voice, not the label.
@@ -33,7 +33,7 @@ Without speaker ids, the only label-free test-side signals are:
 Calibrated models expect ~5 pp less on test than on validation; under shift models are usually
 over-confident, so the real test accuracy is probably lower still.
 
-## 8.3 Test-time adaptation (`src/adapt.py`, `src/postproc.py`)
+## 8.3 Test-time adaptation (`src/evaluate.py predict --adabn`, `score --post global|group`)
 Test mask-rate per F0 band [<100, 100–130, 130–165, 165–210, >210 Hz]:
 
 | Model | Method | val acc | test rate | per-band test rate |

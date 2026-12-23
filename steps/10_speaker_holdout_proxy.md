@@ -21,7 +21,7 @@ Six SSL speaker clusters (step 09) with F0 101–229 Hz and balanced labels are 
 - **VTLP does not help** (−0.6 pp here, −0.1 pp on official val in e09_R_vtlp15) → dropped.
 - **SpecAugment, which looked useless at 40 epochs (step 05), is now the best** (+0.5 pp, lowest loss) when
   combined with the long mixup schedule. Kept as a candidate for the final recipe.
-- Per-speaker-cluster logit centring (`src/centring_check.py`) was also tested on the unseen validation
+- Per-speaker-cluster logit centring (`src/evaluate.py score --post cluster`) was also tested on the unseen validation
   clips: it hurts almost everywhere (e.g. e06_roll_mix_80 unseen 0.723 → 0.602), again because clusters are
   partly session-specific (one class dominates) → rejected.
 

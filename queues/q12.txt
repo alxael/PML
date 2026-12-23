@@ -1,4 +1,0 @@
-# step 12: R + SpecAugment on official val (ensemble members) + capacity check on S-proxy
---name e12_R_spec --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10
---name s_R_spec_wide --model vgg --widths 48,96,192,384 --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --holdout 17,25,9,7,30,26 --group_file groups_spk32
---name e12_R_spec_s1 --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 1

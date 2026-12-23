@@ -1,6 +1,0 @@
-# step 14: round-3 students: train+val + round-3 pseudo-labels (80% of test, from the v2 ensemble)
---name g_RS_s10 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 10
---name g_RS_s11 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 11
---name g_RS_s12 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 12
---name g_RS_s13 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --specaug 2,8,2,10 --seed 13
---name g_R_s14 --trainval --pseudo_test results/preds/pl3_test80.npy --model vgg --epochs 80 --lr 1e-3 --sched cosine --roll 16000 --mixup 0.4 --wd 0.05 --seed 14

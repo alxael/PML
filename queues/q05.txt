@@ -1,6 +1,0 @@
-# step 05: regularisation / augmentation on VGG (gap head), 40 epochs cosine
---name e05_vgg_roll --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000
---name e05_vgg_spec --model vgg --epochs 40 --lr 1e-3 --sched cosine --specaug 2,8,2,10
---name e05_vgg_mix --model vgg --epochs 40 --lr 1e-3 --sched cosine --mixup 0.4
---name e05_vgg_wd --model vgg --epochs 40 --lr 1e-3 --sched cosine --wd 0.05
---name e05_vgg_all --model vgg --epochs 40 --lr 1e-3 --sched cosine --roll 16000 --specaug 2,8,2,10 --mixup 0.4

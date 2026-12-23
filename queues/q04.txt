@@ -1,5 +1,0 @@
-# step 04: capacity + schedule (no augmentation yet)
---name e04_vgg_gap --model vgg --epochs 40 --lr 1e-3 --sched cosine
---name e04_vgg_freq --model vgg --head freq --epochs 40 --lr 1e-3 --sched cosine
---name e04_res_gap --model resnet --epochs 40 --lr 1e-3 --sched cosine
---name e04_res_freq --model resnet --head freq --epochs 40 --lr 1e-3 --sched cosine

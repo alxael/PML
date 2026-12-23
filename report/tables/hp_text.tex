@@ -1,9 +1,0 @@
-The sweep shows a broad optimum. Learning rates of $3\cdot10^{-4}$ and $10^{-3}$ are equivalent
-(0.873 vs 0.869, within the seed noise of $\approx$0.5\,pp), while larger values degrade accuracy
-(0.853 at $3\cdot10^{-3}$, 0.857 at $10^{-2}$) and produce noisier curves and a higher validation loss
-(Figure~\ref{fig:lr}). A smaller batch of 32 was slightly better (0.879) and 128 slightly worse
-(0.864), consistent with the extra gradient noise acting as a regulariser, but both differences are close
-to the noise level. Label smoothing 0.1 in the loss and a higher dropout (0.5) did not change accuracy
-meaningfully (0.863 and 0.872). I therefore kept lr $10^{-3}$, batch 64, dropout 0.3 and plain binary
-cross-entropy; regularisation was much more effectively obtained through data augmentation and longer
-training than through these settings.
